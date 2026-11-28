@@ -40,6 +40,9 @@ return [
         'https://admin.travimobile.com',
         'https://npis.ng',
         'https://www.npis.ng',
+        'https://passenger.ntem.ng',
+        'https://agent.ntem.ng',
+        'https://transit.ntem.ng',
     ],
 
     'allowed_origins_patterns' => [],
