@@ -14,6 +14,7 @@ use Firebase\JWT\JWT;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use Tests\Support\Npis\FakeNpisCloudStorage;
+use Tests\Support\Npis\NpisPhoto;
 use Tests\TestCase;
 
 class NpisApiTest extends TestCase
@@ -70,6 +71,12 @@ class NpisApiTest extends TestCase
             ->assertJsonPath('data.status', 'proposed')
             ->assertJsonCount(10, 'data.categories')
             ->assertJsonPath('data.categories.0.code', 'VP');
+
+        $this->getJson('/api/v1/reference/participant-types')
+            ->assertOk()
+            ->assertJsonCount(3, 'data')
+            ->assertJsonPath('data.2.code', 'sme')
+            ->assertJsonPath('data.2.tagCategory', 'SK');
 
         $this->getJson('/api/v1/reference/commands')
             ->assertStatus(422)
@@ -172,6 +179,76 @@ class NpisApiTest extends TestCase
         $registration = Registration::query()->firstOrFail();
         $this->assertMatchesRegularExpression('/^NPIS26-V-[23456789ABCDEFGHJKMNPQRSTVWXYZ]{5}$/', $registration->summit_tag_number);
         $this->assertSame($registration->summit_tag_number, TagNumber::validate($registration->summit_tag_number));
+    }
+
+    public function test_subject_matter_expert_registration_requires_photo_and_uses_speaker_badge(): void
+    {
+        [$token] = $this->verifyContact('+2348031234580');
+
+        $this->withToken($token)
+            ->withHeader('Idempotency-Key', 'sme-1')
+            ->postJson('/api/v1/registrations', $this->smePayload())
+            ->assertCreated()
+            ->assertJsonPath('data.participantType', 'sme')
+            ->assertJsonPath('data.badge.category.code', 'SK')
+            ->assertJsonPath('data.badge.photoRequired', true)
+            ->assertJsonPath('data.profile.organization', 'Centre for Transport Policy')
+            ->assertJsonPath('data.profile.designation', 'Senior Research Fellow')
+            ->assertJsonPath('data.itinerary', null)
+            ->assertJsonPath('data.accommodation', null)
+            ->assertJsonPath('data.interests', null);
+
+        $registration = Registration::query()->firstOrFail();
+        $this->assertSame('sme', $registration->participant_type->value);
+        $this->assertNotNull($registration->badge?->photo_url);
+    }
+
+    public function test_a_tag_photo_is_required_for_every_participant_type(): void
+    {
+        [$token] = $this->verifyContact('+2348031234581');
+        $payload = $this->delegatePayload('Photo Required Officer');
+        unset($payload['photo']);
+
+        $this->withToken($token)
+            ->withHeader('Idempotency-Key', 'photo-required-1')
+            ->postJson('/api/v1/registrations', $payload)
+            ->assertStatus(422)
+            ->assertJsonPath('data.code', 'VALIDATION_FAILED')
+            ->assertJsonPath('data.details.fields.photo.0', 'A tag photo is required for every registration.');
+    }
+
+    public function test_organizer_can_update_vendor_details_and_replace_photo(): void
+    {
+        [$token] = $this->verifyContact('+2348031234582');
+        $this->withToken($token)
+            ->withHeader('Idempotency-Key', 'vendor-update-1')
+            ->postJson('/api/v1/registrations', $this->vendorPayload())
+            ->assertCreated();
+
+        $registration = Registration::query()->firstOrFail();
+        $admin = $this->adminToken('super_admin');
+
+        $this->withToken($admin)
+            ->putJson('/api/v1/admin/registrations/'.$registration->id.'/profile', [
+                'profile' => [
+                    'fullName' => 'Samuel Adewale Johnson',
+                    'organization' => 'Lens & Light Studios Ltd',
+                    'designation' => 'Creative Director',
+                    'vendorService' => 'photographer',
+                ],
+                'photo' => NpisPhoto::dataUrl(),
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.profile.organization', 'Lens & Light Studios Ltd')
+            ->assertJsonPath('data.profile.designation', 'Creative Director')
+            ->assertJsonPath('data.badge.photo.source', 'desk')
+            ->assertJsonPath('data.version', 2);
+
+        $this->assertDatabaseHas('npis_participant_profiles', [
+            'registration_id' => $registration->id,
+            'organization' => 'Lens & Light Studios Ltd',
+            'designation' => 'Creative Director',
+        ]);
     }
 
     public function test_itinerary_updates_require_if_match_and_increment_the_version(): void
@@ -396,7 +473,7 @@ class NpisApiTest extends TestCase
             ],
             'accommodation' => null,
             'interests' => ['track' => 'both', 'transportSubsectors' => ['road', 'air']],
-            'photo' => null,
+            'photo' => NpisPhoto::dataUrl(),
             'consent' => ['dataProcessing' => true],
         ];
     }
@@ -424,7 +501,27 @@ class NpisApiTest extends TestCase
             'itinerary' => null,
             'accommodation' => null,
             'interests' => null,
-            'photo' => null,
+            'photo' => NpisPhoto::dataUrl(),
+            'consent' => ['dataProcessing' => true],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function smePayload(): array
+    {
+        return [
+            'participantType' => 'sme',
+            'profile' => [
+                'fullName' => 'Dr. Ada Nwosu',
+                'organization' => 'Centre for Transport Policy',
+                'designation' => 'Senior Research Fellow',
+            ],
+            'itinerary' => null,
+            'accommodation' => null,
+            'interests' => null,
+            'photo' => NpisPhoto::dataUrl(),
             'consent' => ['dataProcessing' => true],
         ];
     }
@@ -465,7 +562,7 @@ class NpisApiTest extends TestCase
                 'payoutAccount' => null,
             ],
             'interests' => ['track' => 'transportation', 'transportSubsectors' => ['road']],
-            'photo' => null,
+            'photo' => NpisPhoto::dataUrl(),
             'consent' => ['dataProcessing' => true],
         ];
     }

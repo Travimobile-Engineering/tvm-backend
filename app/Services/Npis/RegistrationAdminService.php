@@ -7,9 +7,11 @@ use App\Exceptions\NpisApiException;
 use App\Models\Npis\AccommodationAllocation;
 use App\Models\Npis\AdminUser;
 use App\Models\Npis\Hotel;
+use App\Models\Npis\ParticipantProfile;
 use App\Models\Npis\Registration;
 use App\Models\Npis\TrainingAssignment;
 use App\Models\Npis\Unit;
+use App\Support\Npis\RegistrationValidator;
 use Illuminate\Support\Facades\DB;
 
 class RegistrationAdminService
@@ -17,7 +19,74 @@ class RegistrationAdminService
     public function __construct(
         private readonly AuditService $audit,
         private readonly NotificationService $notifications,
+        private readonly RegistrationService $registrations,
+        private readonly RegistrationValidator $validator,
+        private readonly MediaService $media,
     ) {}
+
+    /**
+     * Organizer desk update for delegate, vendor or SME profile details.
+     * Photo is optional here so legacy records can be completed on site.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    public function updateProfile(AdminUser $admin, Registration $registration, array $payload): Registration
+    {
+        return DB::transaction(function () use ($admin, $registration, $payload): Registration {
+            $registration = Registration::query()
+                ->with(['profile', 'badge'])
+                ->lockForUpdate()
+                ->findOrFail($registration->id);
+            $current = $registration->profile;
+            $input = (array) ($payload['profile'] ?? []);
+
+            $merged = [
+                'fullName' => $input['fullName'] ?? $current->full_name ?? '',
+                'sector' => array_key_exists('sector', $input) ? $input['sector'] : $current?->sector,
+                'rankCode' => array_key_exists('rankCode', $input) ? $input['rankCode'] : $current?->rank_code,
+                'stateCode' => array_key_exists('stateCode', $input) ? $input['stateCode'] : $current?->state_code,
+                'commandId' => array_key_exists('commandId', $input) ? $input['commandId'] : $current?->command_id,
+                'unitId' => array_key_exists('unitId', $input) ? $input['unitId'] : $current?->unit_id,
+                'unitOtherName' => array_key_exists('unitOtherName', $input) ? $input['unitOtherName'] : $current?->unit_other_name,
+                'organization' => array_key_exists('organization', $input) ? $input['organization'] : $current?->organization,
+                'designation' => array_key_exists('designation', $input) ? $input['designation'] : $current?->designation,
+                'vendorService' => array_key_exists('vendorService', $input) ? $input['vendorService'] : $current?->vendor_service,
+                'vendorServiceOther' => array_key_exists('vendorServiceOther', $input) ? $input['vendorServiceOther'] : $current?->vendor_service_other,
+            ];
+
+            $participantType = $registration->participant_type->value;
+            $errors = $this->validator->validateProfile($merged, $participantType);
+
+            if ($errors !== []) {
+                throw NpisApiException::validation('Some registration details need attention.', $errors);
+            }
+
+            $normalized = $this->registrations->normalizeProfile($merged, $participantType);
+            ParticipantProfile::query()->updateOrCreate(
+                ['registration_id' => $registration->id],
+                $normalized,
+            );
+
+            if (array_key_exists('photo', $payload) && is_string($payload['photo']) && $payload['photo'] !== '') {
+                $this->media->storePhoto($registration, $payload['photo'], 'desk');
+            }
+
+            $registration->version += 1;
+            $registration->save();
+
+            $this->audit->record(
+                $admin,
+                'registration.details_updated',
+                'registration',
+                $registration->id,
+                'Updated registration details for '.$registration->profile?->full_name.' ('.$registration->summit_tag_number.')',
+                ['participantType' => $participantType, 'photoUpdated' => isset($payload['photo'])],
+                request(),
+            );
+
+            return $registration->fresh($this->registrations->responseRelations());
+        });
+    }
 
     /**
      * @param  array<string, mixed>  $payload

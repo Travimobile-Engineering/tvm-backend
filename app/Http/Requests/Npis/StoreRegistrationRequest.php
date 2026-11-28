@@ -21,7 +21,7 @@ class StoreRegistrationRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'participantType' => ['required', 'string', 'in:delegate,vendor'],
+            'participantType' => ['required', 'string', 'in:delegate,vendor,sme'],
             'profile' => ['required', 'array'],
             'profile.fullName' => ['required', 'string', 'max:100'],
             'profile.sector' => ['nullable', 'string', 'in:police,security_agency,government,transport,hospitality,private_sector,media,other'],
@@ -37,9 +37,20 @@ class StoreRegistrationRequest extends FormRequest
             'itinerary' => ['nullable', 'array'],
             'accommodation' => ['nullable', 'array'],
             'interests' => ['nullable', 'array'],
-            'photo' => ['nullable', 'string'],
+            'photo' => ['required', 'string'],
             'consent' => ['required', 'array'],
             'consent.dataProcessing' => ['accepted'],
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return [
+            'participantType.in' => 'Choose delegate, vendor or subject matter expert.',
+            'photo.required' => 'A tag photo is required for every registration.',
         ];
     }
 

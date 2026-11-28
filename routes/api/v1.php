@@ -44,6 +44,7 @@ Route::prefix('v1')->middleware([NpisRequestId::class])->group(function (): void
         Route::get('airports', [ReferenceController::class, 'airports']);
         Route::get('banks', [ReferenceController::class, 'banks']);
         Route::get('protocol', [ReferenceController::class, 'protocol']);
+        Route::get('participant-types', [ReferenceController::class, 'participantTypes']);
     });
 
     /*
@@ -127,6 +128,8 @@ Route::prefix('v1')->middleware([NpisRequestId::class])->group(function (): void
                 ->middleware(EnsurePermission::class.':registrations:read');
             Route::get('registrations/{registrationId}', [AdminRegistrationController::class, 'show'])
                 ->middleware(EnsurePermission::class.':registrations:read');
+            Route::put('registrations/{registrationId}/profile', [AdminRegistrationController::class, 'updateProfile'])
+                ->middleware(EnsurePermission::class.':registrations:review');
             Route::post('registrations/{registrationId}/review', [AdminRegistrationController::class, 'review'])
                 ->middleware(EnsurePermission::class.':registrations:review');
             Route::put('registrations/{registrationId}/badge', [AdminRegistrationController::class, 'badge'])

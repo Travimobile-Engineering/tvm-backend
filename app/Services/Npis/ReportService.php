@@ -27,7 +27,7 @@ class ReportService
         'cancelled' => 'Cancelled',
     ];
 
-    private const array PARTICIPANT_LABELS = ['delegate' => 'Delegate', 'vendor' => 'Vendor'];
+    private const array PARTICIPANT_LABELS = ['delegate' => 'Delegate', 'vendor' => 'Vendor', 'sme' => 'Subject Matter Expert'];
 
     private const array SECTOR_LABELS = [
         'police' => 'Nigeria Police Force',
@@ -135,11 +135,9 @@ class ReportService
                     : $key,
                 $categories->keys()->all(),
             ),
-            'photosMissing' => $registrations->filter(function (Registration $registration) use ($categories): bool {
-                $category = $categories[$registration->badge ? $registration->badge->category : 'DL'] ?? null;
-
-                return $category !== null && $category->photo_required && (! $registration->badge || ! $registration->badge->photo_url);
-            })->count(),
+            'photosMissing' => $registrations->filter(
+                fn (Registration $registration): bool => ! $registration->badge || ! $registration->badge->photo_url
+            )->count(),
             'byState' => $this->buckets(
                 $registrations,
                 fn (Registration $registration): ?string => $registration->profile?->state_code,

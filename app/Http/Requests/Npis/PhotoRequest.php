@@ -16,6 +16,6 @@ class PhotoRequest extends FormRequest
      */
     public function rules(): array
     {
-        return ['photo' => ['present', 'nullable', 'string']];
+        return ['photo' => ['required', 'string']];
     }
 }

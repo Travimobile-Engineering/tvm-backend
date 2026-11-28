@@ -414,7 +414,7 @@ class RegistrationService
      * @param  array<string, mixed>  $profile
      * @return array<string, mixed>
      */
-    private function normalizeProfile(array $profile, string $participantType): array
+    public function normalizeProfile(array $profile, string $participantType): array
     {
         $fullName = $this->collapseWhitespace((string) $profile['fullName']);
         $police = $participantType === 'delegate' && ($profile['sector'] ?? null) === 'police';
@@ -433,6 +433,16 @@ class RegistrationService
             'vendor_service' => null,
             'vendor_service_other' => null,
         ];
+
+        if ($participantType === 'sme') {
+            $organization = $this->nullableTrim($profile['organization'] ?? null);
+
+            return array_merge($base, [
+                'organization' => $organization,
+                'organization_normalized' => $organization ? $this->normalizeName($organization) : null,
+                'designation' => $this->nullableTrim($profile['designation'] ?? null),
+            ]);
+        }
 
         if ($participantType === 'vendor') {
             $organization = $this->nullableTrim($profile['organization'] ?? null);

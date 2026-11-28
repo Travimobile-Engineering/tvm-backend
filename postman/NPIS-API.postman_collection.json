@@ -1,0 +1,943 @@
+{
+  "info": {
+    "name": "NPIS API � Photo & SME Updates",
+    "description": "Mandatory participant photos, SME registration and organizer profile/photo updates. Responses use the standard NPIS envelope.\n\nGenerated requests: 13. Set photoDataUri/replacementPhotoDataUri to a valid JPEG, PNG or WebP data URI before running registration or photo requests.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8000"
+    },
+    {
+      "key": "photoDataUri",
+      "value": "data:image/jpeg;base64,<base64-encoded-jpeg>"
+    },
+    {
+      "key": "replacementPhotoDataUri",
+      "value": "data:image/jpeg;base64,<base64-encoded-jpeg>"
+    },
+    {
+      "key": "verificationId",
+      "value": ""
+    },
+    {
+      "key": "participantToken",
+      "value": ""
+    },
+    {
+      "key": "registrationId",
+      "value": "reg_example"
+    },
+    {
+      "key": "adminToken",
+      "value": ""
+    },
+    {
+      "key": "organizerGrant",
+      "value": ""
+    },
+    {
+      "key": "oidcIdToken",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Reference data",
+      "item": [
+        {
+          "name": "Get participant types",
+          "event": [],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/reference/participant-types"
+          },
+          "response": [
+            {
+              "name": "200 � success example",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/v1/reference/participant-types"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Participant types retrieved successfully\",\n  \"data\": [\n    {\n      \"code\": \"delegate\",\n      \"label\": \"Delegate\",\n      \"tagCategory\": \"DL\",\n      \"requiresPhoto\": true,\n      \"profileFields\": [\n        \"fullName\",\n        \"sector\",\n        \"rankCode\",\n        \"stateCode\",\n        \"commandId\",\n        \"unitId\",\n        \"unitOtherName\",\n        \"organization\",\n        \"designation\"\n      ]\n    },\n    {\n      \"code\": \"vendor\",\n      \"label\": \"Vendor\",\n      \"tagCategory\": \"SV\",\n      \"requiresPhoto\": true,\n      \"profileFields\": [\n        \"fullName\",\n        \"organization\",\n        \"designation\",\n        \"vendorService\",\n        \"vendorServiceOther\"\n      ]\n    },\n    {\n      \"code\": \"sme\",\n      \"label\": \"Subject Matter Expert\",\n      \"tagCategory\": \"SK\",\n      \"requiresPhoto\": true,\n      \"profileFields\": [\n        \"fullName\",\n        \"organization\",\n        \"designation\"\n      ]\n    }\n  ]\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Participant verification",
+      "item": [
+        {
+          "name": "Send verification code",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const p=pm.response.json(); if(p.data)pm.collectionVariables.set('verificationId',p.data.verificationId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"channel\": \"email\",\n  \"destination\": \"ada.nwosu@example.com\",\n  \"purpose\": \"registration\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/verifications"
+          },
+          "response": [
+            {
+              "name": "200 � success example",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/v1/verifications",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"channel\": \"email\",\n  \"destination\": \"ada.nwosu@example.com\",\n  \"purpose\": \"registration\"\n}"
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Verification code sent successfully\",\n  \"data\": {\n    \"verificationId\": \"ver_example\",\n    \"channel\": \"email\",\n    \"purpose\": \"registration\",\n    \"maskedDestination\": \"a***@example.com\",\n    \"codeLength\": 5,\n    \"expiresAt\": \"2026-11-28T10:10:00+01:00\",\n    \"resendAvailableAt\": \"2026-11-28T10:01:00+01:00\",\n    \"resendsRemaining\": 3,\n    \"attemptsRemaining\": 5,\n    \"deliveryStatus\": \"queued\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Confirm verification code",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const p=pm.response.json(); if(p.data)pm.collectionVariables.set('participantToken',p.data.sessionToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"12345\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/verifications/{{verificationId}}/confirm"
+          },
+          "response": [
+            {
+              "name": "200 � success example",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/v1/verifications/{{verificationId}}/confirm",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"code\": \"12345\"\n}"
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Contact verified successfully\",\n  \"data\": {\n    \"sessionToken\": \"participant-session-token\",\n    \"sessionExpiresAt\": \"2026-11-28T12:00:00+01:00\",\n    \"contact\": {\n      \"channel\": \"email\",\n      \"destination\": \"ada.nwosu@example.com\",\n      \"verifiedAt\": \"2026-11-28T10:00:00+01:00\"\n    },\n    \"existingRegistration\": null\n  }\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Participant registration",
+      "item": [
+        {
+          "name": "Register Subject Matter Expert",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const p=pm.response.json(); if(p.data)pm.collectionVariables.set('registrationId',p.data.registrationId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{participantToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"participantType\": \"sme\",\n  \"profile\": {\n    \"fullName\": \"Dr. Ada Nwosu\",\n    \"organization\": \"Centre for Transport Policy\",\n    \"designation\": \"Senior Research Fellow\"\n  },\n  \"photo\": \"{{photoDataUri}}\",\n  \"consent\": {\n    \"dataProcessing\": true\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/registrations"
+          },
+          "response": [
+            {
+              "name": "200 � success example",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{participantToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/v1/registrations",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"participantType\": \"sme\",\n  \"profile\": {\n    \"fullName\": \"Dr. Ada Nwosu\",\n    \"organization\": \"Centre for Transport Policy\",\n    \"designation\": \"Senior Research Fellow\"\n  },\n  \"photo\": \"{{photoDataUri}}\",\n  \"consent\": {\n    \"dataProcessing\": true\n  }\n}"
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Registration submitted successfully\",\n  \"data\": {\n    \"registrationId\": \"reg_example\",\n    \"summitTagNumber\": \"NPIS26-ABCDE\",\n    \"status\": \"pending_approval\",\n    \"source\": \"online\",\n    \"participantType\": \"sme\",\n    \"badge\": {\n      \"category\": {\n        \"code\": \"SK\",\n        \"name\": \"Speakers\",\n        \"members\": \"Registered participants\",\n        \"color\": \"#5B2A86\",\n        \"textColor\": \"#FFFFFF\",\n        \"photoRequired\": true,\n        \"reserved\": false,\n        \"zoneAccess\": []\n      },\n      \"source\": \"derived\",\n      \"photo\": {\n        \"url\": \"https://api.travimobile.com/api/v1/media/photos/reg_example?expires=...&signature=...\",\n        \"source\": \"registrant\",\n        \"uploadedAt\": \"2026-11-28T10:00:00+01:00\"\n      },\n      \"photoRequired\": true,\n      \"photoMissing\": false\n    },\n    \"contact\": null,\n    \"profile\": {\n      \"fullName\": \"Dr. Ada Nwosu\",\n      \"sector\": null,\n      \"rankCode\": null,\n      \"stateCode\": null,\n      \"commandId\": null,\n      \"unitId\": null,\n      \"unitOtherName\": null,\n      \"organization\": \"Centre for Transport Policy\",\n      \"designation\": \"Senior Research Fellow\",\n      \"vendorService\": null,\n      \"vendorServiceOther\": null\n    },\n    \"itinerary\": null,\n    \"accommodation\": null,\n    \"interests\": null,\n    \"reviewFlags\": [],\n    \"trainingAssignments\": [],\n    \"attendance\": {\n      \"checkedInDates\": []\n    },\n    \"certificate\": {\n      \"eligibility\": \"not_eligible\",\n      \"certificateId\": null\n    },\n    \"submittedAt\": \"2026-11-28T10:00:00+01:00\",\n    \"updatedAt\": \"2026-11-28T10:00:00+01:00\",\n    \"version\": 1\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Register delegate",
+          "event": [],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{participantToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"participantType\": \"delegate\",\n  \"profile\": {\n    \"fullName\": \"Grace Ene Ochai\",\n    \"sector\": \"transport\",\n    \"organization\": \"Road Transport Employers Association\",\n    \"designation\": \"Zonal Chairman\"\n  },\n  \"itinerary\": {\n    \"travelMode\": \"road\",\n    \"arrival\": {\n      \"date\": \"2026-12-07\",\n      \"time\": null,\n      \"timeWindow\": \"evening\",\n      \"planStatus\": \"confirmed\"\n    },\n    \"departure\": {\n      \"date\": \"2026-12-11\",\n      \"time\": null,\n      \"timeWindow\": \"morning\",\n      \"planStatus\": \"preferred\"\n    },\n    \"postSummitPlan\": \"leave_immediately\",\n    \"flight\": null\n  },\n  \"accommodation\": {\n    \"preference\": \"organizer_arranged\",\n    \"checkInDate\": \"2026-12-07\",\n    \"checkOutDate\": \"2026-12-11\",\n    \"specialNeeds\": null,\n    \"allowanceRequested\": false,\n    \"payoutAccount\": null\n  },\n  \"interests\": {\n    \"track\": \"transportation\",\n    \"transportSubsectors\": [\n      \"road\"\n    ]\n  },\n  \"photo\": \"{{photoDataUri}}\",\n  \"consent\": {\n    \"dataProcessing\": true\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/registrations"
+          },
+          "response": [
+            {
+              "name": "200 � success example",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{participantToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/v1/registrations",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"participantType\": \"delegate\",\n  \"profile\": {\n    \"fullName\": \"Grace Ene Ochai\",\n    \"sector\": \"transport\",\n    \"organization\": \"Road Transport Employers Association\",\n    \"designation\": \"Zonal Chairman\"\n  },\n  \"itinerary\": {\n    \"travelMode\": \"road\",\n    \"arrival\": {\n      \"date\": \"2026-12-07\",\n      \"time\": null,\n      \"timeWindow\": \"evening\",\n      \"planStatus\": \"confirmed\"\n    },\n    \"departure\": {\n      \"date\": \"2026-12-11\",\n      \"time\": null,\n      \"timeWindow\": \"morning\",\n      \"planStatus\": \"preferred\"\n    },\n    \"postSummitPlan\": \"leave_immediately\",\n    \"flight\": null\n  },\n  \"accommodation\": {\n    \"preference\": \"organizer_arranged\",\n    \"checkInDate\": \"2026-12-07\",\n    \"checkOutDate\": \"2026-12-11\",\n    \"specialNeeds\": null,\n    \"allowanceRequested\": false,\n    \"payoutAccount\": null\n  },\n  \"interests\": {\n    \"track\": \"transportation\",\n    \"transportSubsectors\": [\n      \"road\"\n    ]\n  },\n  \"photo\": \"{{photoDataUri}}\",\n  \"consent\": {\n    \"dataProcessing\": true\n  }\n}"
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Registration submitted successfully\",\n  \"data\": {\n    \"registrationId\": \"reg_example\",\n    \"summitTagNumber\": \"NPIS26-ABCDE\",\n    \"status\": \"pending_approval\",\n    \"source\": \"online\",\n    \"participantType\": \"delegate\",\n    \"badge\": {\n      \"category\": {\n        \"code\": \"DL\",\n        \"name\": \"Delegates\",\n        \"members\": \"Registered participants\",\n        \"color\": \"#5B2A86\",\n        \"textColor\": \"#FFFFFF\",\n        \"photoRequired\": true,\n        \"reserved\": false,\n        \"zoneAccess\": []\n      },\n      \"source\": \"derived\",\n      \"photo\": {\n        \"url\": \"https://api.travimobile.com/api/v1/media/photos/reg_example?expires=...&signature=...\",\n        \"source\": \"registrant\",\n        \"uploadedAt\": \"2026-11-28T10:00:00+01:00\"\n      },\n      \"photoRequired\": true,\n      \"photoMissing\": false\n    },\n    \"contact\": null,\n    \"profile\": {\n      \"fullName\": \"Grace Ene Ochai\",\n      \"sector\": \"transport\",\n      \"rankCode\": null,\n      \"stateCode\": null,\n      \"commandId\": null,\n      \"unitId\": null,\n      \"unitOtherName\": null,\n      \"organization\": \"Road Transport Employers Association\",\n      \"designation\": \"Zonal Chairman\",\n      \"vendorService\": null,\n      \"vendorServiceOther\": null\n    },\n    \"itinerary\": null,\n    \"accommodation\": null,\n    \"interests\": null,\n    \"reviewFlags\": [],\n    \"trainingAssignments\": [],\n    \"attendance\": {\n      \"checkedInDates\": []\n    },\n    \"certificate\": {\n      \"eligibility\": \"not_eligible\",\n      \"certificateId\": null\n    },\n    \"submittedAt\": \"2026-11-28T10:00:00+01:00\",\n    \"updatedAt\": \"2026-11-28T10:00:00+01:00\",\n    \"version\": 1\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Register vendor",
+          "event": [],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{participantToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"participantType\": \"vendor\",\n  \"profile\": {\n    \"fullName\": \"Samuel Adewale Johnson\",\n    \"organization\": \"Lens & Light Studios\",\n    \"designation\": \"Lead Photographer\",\n    \"vendorService\": \"photographer\"\n  },\n  \"photo\": \"{{photoDataUri}}\",\n  \"consent\": {\n    \"dataProcessing\": true\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/registrations"
+          },
+          "response": [
+            {
+              "name": "200 � success example",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{participantToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/v1/registrations",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"participantType\": \"vendor\",\n  \"profile\": {\n    \"fullName\": \"Samuel Adewale Johnson\",\n    \"organization\": \"Lens & Light Studios\",\n    \"designation\": \"Lead Photographer\",\n    \"vendorService\": \"photographer\"\n  },\n  \"photo\": \"{{photoDataUri}}\",\n  \"consent\": {\n    \"dataProcessing\": true\n  }\n}"
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Registration submitted successfully\",\n  \"data\": {\n    \"registrationId\": \"reg_example\",\n    \"summitTagNumber\": \"NPIS26-V-ABCDE\",\n    \"status\": \"pending_approval\",\n    \"source\": \"online\",\n    \"participantType\": \"vendor\",\n    \"badge\": {\n      \"category\": {\n        \"code\": \"MD\",\n        \"name\": \"Delegates\",\n        \"members\": \"Registered participants\",\n        \"color\": \"#5B2A86\",\n        \"textColor\": \"#FFFFFF\",\n        \"photoRequired\": true,\n        \"reserved\": false,\n        \"zoneAccess\": []\n      },\n      \"source\": \"derived\",\n      \"photo\": {\n        \"url\": \"https://api.travimobile.com/api/v1/media/photos/reg_example?expires=...&signature=...\",\n        \"source\": \"registrant\",\n        \"uploadedAt\": \"2026-11-28T10:00:00+01:00\"\n      },\n      \"photoRequired\": true,\n      \"photoMissing\": false\n    },\n    \"contact\": null,\n    \"profile\": {\n      \"fullName\": \"Samuel Adewale Johnson\",\n      \"sector\": null,\n      \"rankCode\": null,\n      \"stateCode\": null,\n      \"commandId\": null,\n      \"unitId\": null,\n      \"unitOtherName\": null,\n      \"organization\": \"Lens & Light Studios\",\n      \"designation\": \"Lead Photographer\",\n      \"vendorService\": \"photographer\",\n      \"vendorServiceOther\": null\n    },\n    \"itinerary\": null,\n    \"accommodation\": null,\n    \"interests\": null,\n    \"reviewFlags\": [],\n    \"trainingAssignments\": [],\n    \"attendance\": {\n      \"checkedInDates\": []\n    },\n    \"certificate\": {\n      \"eligibility\": \"not_eligible\",\n      \"certificateId\": null\n    },\n    \"submittedAt\": \"2026-11-28T10:00:00+01:00\",\n    \"updatedAt\": \"2026-11-28T10:00:00+01:00\",\n    \"version\": 1\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Replace my tag photo",
+          "event": [],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{participantToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"photo\": \"{{replacementPhotoDataUri}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/registrations/me/photo"
+          },
+          "response": [
+            {
+              "name": "200 � success example",
+              "originalRequest": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{participantToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/v1/registrations/me/photo",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"photo\": \"{{replacementPhotoDataUri}}\"\n}"
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Registration photo updated successfully\",\n  \"data\": {\n    \"registrationId\": \"reg_example\",\n    \"summitTagNumber\": \"NPIS26-ABCDE\",\n    \"status\": \"pending_approval\",\n    \"source\": \"online\",\n    \"participantType\": \"sme\",\n    \"badge\": {\n      \"category\": {\n        \"code\": \"SK\",\n        \"name\": \"Speakers\",\n        \"members\": \"Registered participants\",\n        \"color\": \"#5B2A86\",\n        \"textColor\": \"#FFFFFF\",\n        \"photoRequired\": true,\n        \"reserved\": false,\n        \"zoneAccess\": []\n      },\n      \"source\": \"derived\",\n      \"photo\": {\n        \"url\": \"https://api.travimobile.com/api/v1/media/photos/reg_example?expires=...&signature=...\",\n        \"source\": \"registrant\",\n        \"uploadedAt\": \"2026-11-28T10:00:00+01:00\"\n      },\n      \"photoRequired\": true,\n      \"photoMissing\": false\n    },\n    \"contact\": null,\n    \"profile\": {\n      \"fullName\": \"Dr. Ada Nwosu\",\n      \"sector\": null,\n      \"rankCode\": null,\n      \"stateCode\": null,\n      \"commandId\": null,\n      \"unitId\": null,\n      \"unitOtherName\": null,\n      \"organization\": \"Centre for Transport Policy\",\n      \"designation\": \"Senior Research Fellow\",\n      \"vendorService\": null,\n      \"vendorServiceOther\": null\n    },\n    \"itinerary\": null,\n    \"accommodation\": null,\n    \"interests\": null,\n    \"reviewFlags\": [],\n    \"trainingAssignments\": [],\n    \"attendance\": {\n      \"checkedInDates\": []\n    },\n    \"certificate\": {\n      \"eligibility\": \"not_eligible\",\n      \"certificateId\": null\n    },\n    \"submittedAt\": \"2026-11-28T10:00:00+01:00\",\n    \"updatedAt\": \"2026-11-28T10:00:00+01:00\",\n    \"version\": 1\n  }\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Organizer management",
+      "item": [
+        {
+          "name": "Get organizer access token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const p=pm.response.json(); if(p.data)pm.collectionVariables.set('organizerGrant',p.data.accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"NPIS-ORG-2026\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/admin/access"
+          },
+          "response": [
+            {
+              "name": "200 � success example",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/v1/admin/access",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"code\": \"NPIS-ORG-2026\"\n}"
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Access granted\",\n  \"data\": {\n    \"accessToken\": \"organizer-grant\",\n    \"expiresAt\": \"2026-11-28T18:00:00+01:00\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Create organizer session",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const p=pm.response.json(); if(p.data)pm.collectionVariables.set('adminToken',p.data.token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{organizerGrant}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"idToken\": \"{{oidcIdToken}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/admin/session"
+          },
+          "response": [
+            {
+              "name": "200 � success example",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{organizerGrant}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/v1/admin/session",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"idToken\": \"{{oidcIdToken}}\"\n}"
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Organizer signed in\",\n  \"data\": {\n    \"token\": \"organizer-session-token\",\n    \"expiresAt\": \"2026-11-28T18:00:00+01:00\",\n    \"organizer\": {\n      \"name\": \"Super Admin\",\n      \"role\": \"super_admin\"\n    }\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "List SME registrations",
+          "event": [],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/admin/registrations?participantType=sme&page=1&pageSize=25"
+          },
+          "response": [
+            {
+              "name": "200 � success example",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{adminToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/v1/admin/registrations?participantType=sme&page=1&pageSize=25"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Registrations retrieved successfully\",\n  \"data\": {\n    \"data\": [\n      {\n        \"registrationId\": \"reg_example\",\n        \"summitTagNumber\": \"NPIS26-ABCDE\",\n        \"status\": \"pending_approval\",\n        \"source\": \"online\",\n        \"participantType\": \"sme\",\n        \"badge\": {\n          \"category\": {\n            \"code\": \"SK\",\n            \"name\": \"Speakers\",\n            \"members\": \"Registered participants\",\n            \"color\": \"#5B2A86\",\n            \"textColor\": \"#FFFFFF\",\n            \"photoRequired\": true,\n            \"reserved\": false,\n            \"zoneAccess\": []\n          },\n          \"source\": \"derived\",\n          \"photo\": {\n            \"url\": \"https://api.travimobile.com/api/v1/media/photos/reg_example?expires=...&signature=...\",\n            \"source\": \"registrant\",\n            \"uploadedAt\": \"2026-11-28T10:00:00+01:00\"\n          },\n          \"photoRequired\": true,\n          \"photoMissing\": false\n        },\n        \"contact\": null,\n        \"profile\": {\n          \"fullName\": \"Dr. Ada Nwosu\",\n          \"sector\": null,\n          \"rankCode\": null,\n          \"stateCode\": null,\n          \"commandId\": null,\n          \"unitId\": null,\n          \"unitOtherName\": null,\n          \"organization\": \"Centre for Transport Policy\",\n          \"designation\": \"Senior Research Fellow\",\n          \"vendorService\": null,\n          \"vendorServiceOther\": null\n        },\n        \"itinerary\": null,\n        \"accommodation\": null,\n        \"interests\": null,\n        \"reviewFlags\": [],\n        \"trainingAssignments\": [],\n        \"attendance\": {\n          \"checkedInDates\": []\n        },\n        \"certificate\": {\n          \"eligibility\": \"not_eligible\",\n          \"certificateId\": null\n        },\n        \"submittedAt\": \"2026-11-28T10:00:00+01:00\",\n        \"updatedAt\": \"2026-11-28T10:00:00+01:00\",\n        \"version\": 1\n      }\n    ],\n    \"pagination\": {\n      \"current_page\": 1,\n      \"last_page\": 1,\n      \"per_page\": 25,\n      \"total\": 1\n    }\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Update participant details",
+          "event": [],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"profile\": {\n    \"fullName\": \"Dr. Ada Nwosu\",\n    \"organization\": \"Centre for Transport Policy, Abuja\",\n    \"designation\": \"Director of Research\"\n  },\n  \"photo\": \"{{replacementPhotoDataUri}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/admin/registrations/{{registrationId}}/profile"
+          },
+          "response": [
+            {
+              "name": "200 � success example",
+              "originalRequest": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{adminToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/v1/admin/registrations/{{registrationId}}/profile",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"profile\": {\n    \"fullName\": \"Dr. Ada Nwosu\",\n    \"organization\": \"Centre for Transport Policy, Abuja\",\n    \"designation\": \"Director of Research\"\n  },\n  \"photo\": \"{{replacementPhotoDataUri}}\"\n}"
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Registration details updated successfully\",\n  \"data\": {\n    \"registrationId\": \"reg_example\",\n    \"summitTagNumber\": \"NPIS26-ABCDE\",\n    \"status\": \"pending_approval\",\n    \"source\": \"online\",\n    \"participantType\": \"sme\",\n    \"badge\": {\n      \"category\": {\n        \"code\": \"SK\",\n        \"name\": \"Speakers\",\n        \"members\": \"Registered participants\",\n        \"color\": \"#5B2A86\",\n        \"textColor\": \"#FFFFFF\",\n        \"photoRequired\": true,\n        \"reserved\": false,\n        \"zoneAccess\": []\n      },\n      \"source\": \"derived\",\n      \"photo\": {\n        \"url\": \"https://api.travimobile.com/api/v1/media/photos/reg_example?expires=...&signature=...\",\n        \"source\": \"registrant\",\n        \"uploadedAt\": \"2026-11-28T10:00:00+01:00\"\n      },\n      \"photoRequired\": true,\n      \"photoMissing\": false\n    },\n    \"contact\": null,\n    \"profile\": {\n      \"fullName\": \"Dr. Ada Nwosu\",\n      \"sector\": null,\n      \"rankCode\": null,\n      \"stateCode\": null,\n      \"commandId\": null,\n      \"unitId\": null,\n      \"unitOtherName\": null,\n      \"organization\": \"Centre for Transport Policy, Abuja\",\n      \"designation\": \"Director of Research\",\n      \"vendorService\": null,\n      \"vendorServiceOther\": null\n    },\n    \"itinerary\": null,\n    \"accommodation\": null,\n    \"interests\": null,\n    \"reviewFlags\": [],\n    \"trainingAssignments\": [],\n    \"attendance\": {\n      \"checkedInDates\": []\n    },\n    \"certificate\": {\n      \"eligibility\": \"not_eligible\",\n      \"certificateId\": null\n    },\n    \"submittedAt\": \"2026-11-28T10:00:00+01:00\",\n    \"updatedAt\": \"2026-11-28T10:00:00+01:00\",\n    \"version\": 2\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Add or replace organizer photo",
+          "event": [],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"photo\": \"{{replacementPhotoDataUri}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/admin/registrations/{{registrationId}}/photo"
+          },
+          "response": [
+            {
+              "name": "200 � success example",
+              "originalRequest": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{adminToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/v1/admin/registrations/{{registrationId}}/photo",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"photo\": \"{{replacementPhotoDataUri}}\"\n}"
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Registration photo updated successfully\",\n  \"data\": {\n    \"registrationId\": \"reg_example\",\n    \"summitTagNumber\": \"NPIS26-ABCDE\",\n    \"status\": \"pending_approval\",\n    \"source\": \"online\",\n    \"participantType\": \"sme\",\n    \"badge\": {\n      \"category\": {\n        \"code\": \"SK\",\n        \"name\": \"Speakers\",\n        \"members\": \"Registered participants\",\n        \"color\": \"#5B2A86\",\n        \"textColor\": \"#FFFFFF\",\n        \"photoRequired\": true,\n        \"reserved\": false,\n        \"zoneAccess\": []\n      },\n      \"source\": \"derived\",\n      \"photo\": {\n        \"url\": \"https://api.travimobile.com/api/v1/media/photos/reg_example?expires=...&signature=...\",\n        \"source\": \"registrant\",\n        \"uploadedAt\": \"2026-11-28T10:00:00+01:00\"\n      },\n      \"photoRequired\": true,\n      \"photoMissing\": false\n    },\n    \"contact\": null,\n    \"profile\": {\n      \"fullName\": \"Dr. Ada Nwosu\",\n      \"sector\": null,\n      \"rankCode\": null,\n      \"stateCode\": null,\n      \"commandId\": null,\n      \"unitId\": null,\n      \"unitOtherName\": null,\n      \"organization\": \"Centre for Transport Policy\",\n      \"designation\": \"Senior Research Fellow\",\n      \"vendorService\": null,\n      \"vendorServiceOther\": null\n    },\n    \"itinerary\": null,\n    \"accommodation\": null,\n    \"interests\": null,\n    \"reviewFlags\": [],\n    \"trainingAssignments\": [],\n    \"attendance\": {\n      \"checkedInDates\": []\n    },\n    \"certificate\": {\n      \"eligibility\": \"not_eligible\",\n      \"certificateId\": null\n    },\n    \"submittedAt\": \"2026-11-28T10:00:00+01:00\",\n    \"updatedAt\": \"2026-11-28T10:00:00+01:00\",\n    \"version\": 1\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Get participant record",
+          "event": [],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/admin/registrations/{{registrationId}}"
+          },
+          "response": [
+            {
+              "name": "200 � success example",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{adminToken}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/v1/admin/registrations/{{registrationId}}"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"status\": true,\n  \"message\": \"Registration retrieved successfully\",\n  \"data\": {\n    \"registrationId\": \"reg_example\",\n    \"summitTagNumber\": \"NPIS26-ABCDE\",\n    \"status\": \"pending_approval\",\n    \"source\": \"online\",\n    \"participantType\": \"sme\",\n    \"badge\": {\n      \"category\": {\n        \"code\": \"SK\",\n        \"name\": \"Speakers\",\n        \"members\": \"Registered participants\",\n        \"color\": \"#5B2A86\",\n        \"textColor\": \"#FFFFFF\",\n        \"photoRequired\": true,\n        \"reserved\": false,\n        \"zoneAccess\": []\n      },\n      \"source\": \"derived\",\n      \"photo\": {\n        \"url\": \"https://api.travimobile.com/api/v1/media/photos/reg_example?expires=...&signature=...\",\n        \"source\": \"registrant\",\n        \"uploadedAt\": \"2026-11-28T10:00:00+01:00\"\n      },\n      \"photoRequired\": true,\n      \"photoMissing\": false\n    },\n    \"contact\": null,\n    \"profile\": {\n      \"fullName\": \"Dr. Ada Nwosu\",\n      \"sector\": null,\n      \"rankCode\": null,\n      \"stateCode\": null,\n      \"commandId\": null,\n      \"unitId\": null,\n      \"unitOtherName\": null,\n      \"organization\": \"Centre for Transport Policy\",\n      \"designation\": \"Senior Research Fellow\",\n      \"vendorService\": null,\n      \"vendorServiceOther\": null\n    },\n    \"itinerary\": null,\n    \"accommodation\": null,\n    \"interests\": null,\n    \"reviewFlags\": [],\n    \"trainingAssignments\": [],\n    \"attendance\": {\n      \"checkedInDates\": []\n    },\n    \"certificate\": {\n      \"eligibility\": \"not_eligible\",\n      \"certificateId\": null\n    },\n    \"submittedAt\": \"2026-11-28T10:00:00+01:00\",\n    \"updatedAt\": \"2026-11-28T10:00:00+01:00\",\n    \"version\": 1\n  }\n}"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

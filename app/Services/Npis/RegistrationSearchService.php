@@ -4,7 +4,6 @@ namespace App\Services\Npis;
 
 use App\Exceptions\NpisApiException;
 use App\Models\Npis\AdminUser;
-use App\Models\Npis\ProtocolCategory;
 use App\Models\Npis\Registration;
 use App\Support\Npis\Destination;
 use Illuminate\Database\Eloquent\Builder;
@@ -150,13 +149,7 @@ class RegistrationSearchService
             } elseif ($filters['photo'] === 'no') {
                 $query->whereDoesntHave('badge', fn (Builder $builder) => $builder->whereNotNull('photo_url'));
             } else {
-                $required = ProtocolCategory::query()
-                    ->where('photo_required', true)
-                    ->pluck('code')
-                    ->all();
-                $query->whereHas('badge', function (Builder $builder) use ($required): void {
-                    $builder->whereNull('photo_url')->whereIn('category', $required);
-                });
+                $query->whereDoesntHave('badge', fn (Builder $builder) => $builder->whereNotNull('photo_url'));
             }
         }
 
@@ -403,7 +396,7 @@ class RegistrationSearchService
 
         if ($value === 'eligible') {
             $query->where('status', 'approved')
-                ->where('participant_type', 'delegate')
+                ->whereIn('participant_type', ['delegate', 'sme'])
                 ->whereRaw($attendanceSubquery.' >= ?', [$minimumAttendance]);
 
             return;

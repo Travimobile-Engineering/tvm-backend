@@ -12,6 +12,7 @@ use Firebase\JWT\JWT;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use Tests\Support\Npis\FakeNpisCloudStorage;
+use Tests\Support\Npis\NpisPhoto;
 use Tests\TestCase;
 
 class NpisAdminWorkflowTest extends TestCase
@@ -398,7 +399,7 @@ class NpisAdminWorkflowTest extends TestCase
             ],
             'accommodation' => null,
             'interests' => ['track' => 'both', 'transportSubsectors' => ['road', 'air']],
-            'photo' => null,
+            'photo' => NpisPhoto::dataUrl(),
             'consent' => ['dataProcessing' => true],
         ];
     }
@@ -439,7 +440,7 @@ class NpisAdminWorkflowTest extends TestCase
                 'payoutAccount' => null,
             ],
             'interests' => ['track' => 'hospitality', 'transportSubsectors' => []],
-            'photo' => null,
+            'photo' => NpisPhoto::dataUrl(),
             'consent' => ['dataProcessing' => true],
         ];
     }

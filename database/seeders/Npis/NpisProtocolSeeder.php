@@ -47,7 +47,7 @@ class NpisProtocolSeeder extends Seeder
                 'members' => $members,
                 'color' => $color,
                 'text_color' => $textColor,
-                'photo_required' => $photoRequired,
+                'photo_required' => true,
                 'reserved' => $reserved,
                 'zone_access' => $zoneAccess,
                 'is_active' => true,
