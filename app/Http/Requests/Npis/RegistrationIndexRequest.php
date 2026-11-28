@@ -19,7 +19,7 @@ class RegistrationIndexRequest extends FormRequest
         return [
             'q' => ['nullable', 'string', 'max:120'],
             'status' => ['nullable', 'string', 'in:incomplete,pending_approval,approved,rejected,cancelled'],
-            'participantType' => ['nullable', 'string', 'in:delegate,vendor'],
+            'participantType' => ['nullable', 'string', 'in:delegate,vendor,sme'],
             'sector' => ['nullable', 'string', 'in:police,security_agency,government,transport,hospitality,private_sector,media,other'],
             'vendorService' => ['nullable', 'string', 'in:usher,caterer,cleaner,security,photographer,videographer,journalist,driver,decorator,other'],
             'protocolCategory' => ['nullable', 'string', 'max:4'],

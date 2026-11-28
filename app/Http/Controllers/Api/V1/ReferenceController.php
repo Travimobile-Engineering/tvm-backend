@@ -61,4 +61,34 @@ class ReferenceController extends NpisApiController
     {
         return $this->success($this->events->protocol(), 'Protocol retrieved successfully');
     }
+
+    public function participantTypes(): JsonResponse
+    {
+        return $this->success([
+            [
+                'code' => 'delegate',
+                'label' => 'Delegate',
+                'description' => 'A delegate attending the summit, including police and non-police delegates.',
+                'tagCategory' => 'DL',
+                'requiresPhoto' => true,
+                'profileFields' => ['fullName', 'sector', 'rankCode', 'stateCode', 'commandId', 'unitId', 'unitOtherName', 'organization', 'designation'],
+            ],
+            [
+                'code' => 'vendor',
+                'label' => 'Vendor',
+                'description' => 'A service provider working at the summit.',
+                'tagCategory' => 'SV',
+                'requiresPhoto' => true,
+                'profileFields' => ['fullName', 'organization', 'designation', 'vendorService', 'vendorServiceOther'],
+            ],
+            [
+                'code' => 'sme',
+                'label' => 'Subject Matter Expert',
+                'description' => 'A subject matter expert or speaker contributing to a summit panel.',
+                'tagCategory' => 'SK',
+                'requiresPhoto' => true,
+                'profileFields' => ['fullName', 'organization', 'designation'],
+            ],
+        ], 'Participant types retrieved successfully');
+    }
 }

@@ -5,10 +5,11 @@ namespace App\Http\Controllers\Api\V1\Admin;
 use App\Exceptions\NpisApiException;
 use App\Http\Controllers\Api\V1\NpisApiController;
 use App\Http\Requests\Npis\AccommodationAllocationRequest;
+use App\Http\Requests\Npis\AdminPhotoRequest;
 use App\Http\Requests\Npis\BadgeCategoryRequest;
-use App\Http\Requests\Npis\PhotoRequest;
 use App\Http\Requests\Npis\RegistrationIndexRequest;
 use App\Http\Requests\Npis\ReviewRegistrationRequest;
+use App\Http\Requests\Npis\UpdateRegistrationProfileRequest;
 use App\Http\Resources\Npis\RegistrationResource;
 use App\Models\Npis\Registration;
 use App\Services\Npis\AuditService;
@@ -48,6 +49,18 @@ class RegistrationController extends NpisApiController
         return $this->success(
             new RegistrationResource($registration)->resolve($request),
             'Registration retrieved successfully'
+        );
+    }
+
+    public function updateProfile(UpdateRegistrationProfileRequest $request, string $registrationId): JsonResponse
+    {
+        $registration = $this->find($registrationId);
+
+        return $this->success(
+            new RegistrationResource(
+                $this->registrations->updateProfile($this->admin($request), $registration, $request->validated())
+            )->resolve($request),
+            'Registration details updated successfully'
         );
     }
 
@@ -91,7 +104,7 @@ class RegistrationController extends NpisApiController
         );
     }
 
-    public function photo(PhotoRequest $request, string $registrationId): JsonResponse
+    public function photo(AdminPhotoRequest $request, string $registrationId): JsonResponse
     {
         $registration = $this->find($registrationId);
         $photo = $request->validated('photo');

@@ -23,20 +23,23 @@ class RegistrationValidator
     {
         $participantType = $payload['participantType'] ?? null;
 
-        if (! in_array($participantType, ['delegate', 'vendor'], true)) {
-            return ['participantType' => 'Choose whether you are registering as a delegate or a vendor.'];
+        if (! in_array($participantType, ['delegate', 'vendor', 'sme'], true)) {
+            return ['participantType' => 'Choose delegate, vendor or subject matter expert.'];
         }
 
         $profile = $payload['profile'] ?? [];
         $errors = $this->profileErrors($profile, $participantType);
         $delegate = $participantType === 'delegate';
+        $expert = $participantType === 'sme';
 
         if ($delegate) {
             $errors += isset($payload['itinerary']) && is_array($payload['itinerary'])
                 ? $this->itineraryValidator->validate($payload['itinerary'], $event)
                 : ['itinerary.travelMode' => 'Add your travel plans, or mark them as undecided.'];
         } elseif (isset($payload['itinerary'])) {
-            $errors['itinerary'] = "Vendors don't provide travel plans.";
+            $errors['itinerary'] = $expert
+                ? 'Subject Matter Experts do not provide travel plans.'
+                : "Vendors don't provide travel plans.";
         }
 
         $accommodationEligible = $delegate && ($profile['sector'] ?? null) !== null && ($profile['sector'] ?? null) !== 'police';
@@ -46,9 +49,11 @@ class RegistrationValidator
                 ? $this->accommodationValidator->validate($payload['accommodation'], $event)
                 : ['accommodation.preference' => "Tell us whether you'd like the organizers to arrange your accommodation."];
         } elseif (isset($payload['accommodation'])) {
-            $errors['accommodation'] = $participantType === 'vendor'
-                ? 'Vendors are not provided accommodation.'
-                : 'Accommodation options are not offered to police officers.';
+            $errors['accommodation'] = match ($participantType) {
+                'vendor' => 'Vendors are not provided accommodation.',
+                'sme' => 'Subject Matter Experts are not provided accommodation.',
+                default => 'Accommodation options are not offered to police officers.',
+            };
         }
 
         if ($delegate) {
@@ -59,13 +64,14 @@ class RegistrationValidator
             $errors['interests'] = 'Programme interests only apply to delegates.';
         }
 
-        if (isset($payload['photo'])) {
-            if (! is_string($payload['photo'])
-                || ! preg_match('/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/]+=*$/', $payload['photo'])) {
-                $errors['photo'] = 'Upload a JPEG, PNG or WebP photo.';
-            } elseif (strlen($payload['photo']) > (int) config('npis.media.photo_max_bytes')) {
-                $errors['photo'] = 'This photo is too large. Use one under 300 KB.';
-            }
+        $photo = $payload['photo'] ?? null;
+
+        if (! is_string($photo) || $photo === '') {
+            $errors['photo'] = 'A tag photo is required for every registration.';
+        } elseif (! preg_match('/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/]+=*$/', $photo)) {
+            $errors['photo'] = 'Upload a JPEG, PNG or WebP photo.';
+        } elseif (strlen($photo) > (int) config('npis.media.photo_max_bytes')) {
+            $errors['photo'] = 'This photo is too large. Use one under 300 KB.';
         }
 
         if (! (bool) ($payload['consent']['dataProcessing'] ?? false)) {
@@ -73,6 +79,17 @@ class RegistrationValidator
         }
 
         return $errors;
+    }
+
+    /**
+     * Validate an existing profile while editing it from the organizer desk.
+     *
+     * @param  array<string, mixed>  $profile
+     * @return array<string, string>
+     */
+    public function validateProfile(array $profile, string $participantType): array
+    {
+        return $this->profileErrors($profile, $participantType);
     }
 
     /**
@@ -92,10 +109,21 @@ class RegistrationValidator
             $errors['profile.fullName'] = 'Enter at least your first name and surname.';
         }
 
+        if ($participantType === 'sme') {
+            $organization = trim((string) ($profile['organization'] ?? ''));
+
+            if (mb_strlen($organization) < 2 || mb_strlen($organization) > 120) {
+                $errors['profile.organization'] = 'Enter your organization or institution (2–120 characters).';
+            }
+
+            $this->maxLength($errors, 'profile.designation', $profile['designation'] ?? null, 120, 'designation');
+
+            return $errors;
+        }
+
         if ($participantType === 'vendor') {
             $services = ['usher', 'caterer', 'cleaner', 'security', 'photographer', 'videographer', 'journalist', 'driver', 'decorator', 'other'];
             $service = $profile['vendorService'] ?? null;
-
             if (! in_array($service, $services, true)) {
                 $errors['profile.vendorService'] = 'Choose the service you will provide.';
             } elseif ($service === 'other') {

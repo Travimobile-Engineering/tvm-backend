@@ -6,6 +6,7 @@ enum ParticipantType: string
 {
     case Delegate = 'delegate';
     case Vendor = 'vendor';
+    case SubjectMatterExpert = 'sme';
 
     /** @return list<string> */
     public static function values(): array

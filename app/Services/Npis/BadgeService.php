@@ -30,6 +30,10 @@ class BadgeService
             return self::VENDOR_CATEGORY_MAP[$registration->profile?->vendor_service] ?? 'SV';
         }
 
+        if ($registration->participant_type === ParticipantType::SubjectMatterExpert) {
+            return 'SK';
+        }
+
         return 'DL';
     }
 
@@ -112,8 +116,8 @@ class BadgeService
                 'source' => $badge->photo_source,
                 'uploadedAt' => $badge->photo_uploaded_at?->toIso8601String(),
             ] : null,
-            'photoRequired' => (bool) $category->photo_required,
-            'photoMissing' => (bool) $category->photo_required && ! $badge->photo_url,
+            'photoRequired' => true,
+            'photoMissing' => ! $badge->photo_url,
         ];
     }
 }
