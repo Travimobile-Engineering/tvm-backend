@@ -265,7 +265,7 @@ class NpisApiTest extends TestCase
         ];
 
         $this->withToken($token)
-            ->withHeader('Idempotency-Key', 'police-accommodation-1')
+            ->withHeader('Idempotency-Key', 'test-1')
             ->postJson('/api/v1/registrations', $payload)
             ->assertCreated()
             ->assertJsonPath('data.participantType', 'delegate')
