@@ -42,17 +42,17 @@ class RegistrationValidator
                 : "Vendors don't provide travel plans.";
         }
 
-        $accommodationEligible = $delegate && ($profile['sector'] ?? null) !== null && ($profile['sector'] ?? null) !== 'police';
+        $hasAccommodation = isset($payload['accommodation']) && is_array($payload['accommodation']);
 
-        if ($accommodationEligible) {
-            $errors += isset($payload['accommodation']) && is_array($payload['accommodation'])
-                ? $this->accommodationValidator->validate($payload['accommodation'], $event)
-                : ['accommodation.preference' => "Tell us whether you'd like the organizers to arrange your accommodation."];
-        } elseif (isset($payload['accommodation'])) {
+        if ($delegate && $hasAccommodation) {
+            $errors += $this->accommodationValidator->validate($payload['accommodation'], $event);
+        } elseif ($delegate && ($profile['sector'] ?? null) !== 'police') {
+            $errors['accommodation.preference'] = "Tell us whether you'd like the organizers to arrange your accommodation.";
+        } elseif ($hasAccommodation) {
             $errors['accommodation'] = match ($participantType) {
                 'vendor' => 'Vendors are not provided accommodation.',
                 'sme' => 'Subject Matter Experts are not provided accommodation.',
-                default => 'Accommodation options are not offered to police officers.',
+                default => 'Accommodation options are not offered to this participant type.',
             };
         }
 

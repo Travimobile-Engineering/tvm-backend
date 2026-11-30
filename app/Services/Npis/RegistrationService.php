@@ -285,7 +285,7 @@ class RegistrationService
                 'VALIDATION_FAILED',
                 $registration->participant_type === ParticipantType::Vendor
                     ? 'Vendors are not provided accommodation.'
-                    : 'Accommodation options are not offered to police officers.'
+                    : 'Accommodation options are not offered to this participant type.'
             );
         }
 
@@ -636,12 +636,7 @@ class RegistrationService
 
     private function isAccommodationEligible(Registration $registration): bool
     {
-        $profile = $registration->profile;
-
-        return $registration->participant_type === ParticipantType::Delegate
-            && $profile !== null
-            && $profile->sector !== null
-            && $profile->sector !== 'police';
+        return $registration->participant_type === ParticipantType::Delegate;
     }
 
     private function normalizeName(string $value): string
