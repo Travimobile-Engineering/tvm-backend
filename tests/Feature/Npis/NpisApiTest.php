@@ -251,6 +251,28 @@ class NpisApiTest extends TestCase
         ]);
     }
 
+    public function test_police_delegates_can_request_accommodation(): void
+    {
+        [$token] = $this->verifyContact('+2348031234583');
+        $payload = $this->delegatePayload('Accommodation Police Officer');
+        $payload['accommodation'] = [
+            'preference' => 'organizer_arranged',
+            'checkInDate' => '2026-12-07',
+            'checkOutDate' => '2026-12-10',
+            'specialNeeds' => null,
+            'allowanceRequested' => false,
+            'payoutAccount' => null,
+        ];
+
+        $this->withToken($token)
+            ->withHeader('Idempotency-Key', 'police-accommodation-1')
+            ->postJson('/api/v1/registrations', $payload)
+            ->assertCreated()
+            ->assertJsonPath('data.participantType', 'delegate')
+            ->assertJsonPath('data.accommodation.preference', 'organizer_arranged')
+            ->assertJsonPath('data.accommodation.allocationStatus', 'requested');
+    }
+
     public function test_itinerary_updates_require_if_match_and_increment_the_version(): void
     {
         [$token] = $this->verifyContact('+2348031234570');
