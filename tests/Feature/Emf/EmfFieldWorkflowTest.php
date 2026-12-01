@@ -7,6 +7,7 @@ use App\Models\Emf\ManifestPassenger;
 use App\Services\Emf\TotpService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Routing\Middleware\ThrottleRequests;
+use Illuminate\Support\Carbon;
 
 class EmfFieldWorkflowTest extends EmfApiTestCase
 {
@@ -64,6 +65,74 @@ class EmfFieldWorkflowTest extends EmfApiTestCase
             'challengeToken' => $secondChallenge['challengeToken'],
             'code' => $backupCode,
         ])->assertOk();
+    }
+
+    public function test_two_factor_setup_backup_codes_and_disable_flow(): void
+    {
+        $this->getJson('/api/v1/manifest-checker/field/profile/security/two-factor')
+            ->assertOk()
+            ->assertJsonPath('data.enabled', false);
+
+        $setup = $this->postJson('/api/v1/manifest-checker/field/profile/security/two-factor/setup')
+            ->assertCreated()
+            ->assertJsonStructure(['data' => ['secret', 'otpauthUrl', 'backupCodes']])
+            ->json('data');
+
+        $this->assertCount(8, $setup['backupCodes']);
+
+        $this->postJson('/api/v1/manifest-checker/field/profile/security/two-factor/confirm', [
+            'code' => $this->totpCode($setup['secret']),
+        ])->assertOk()
+            ->assertJsonPath('data.enabled', true);
+
+        $this->postJson('/api/v1/manifest-checker/field/profile/security/two-factor/backup-codes')
+            ->assertOk()
+            ->assertJsonPath('data.backupCodesRemaining', 8);
+
+        $this->deleteJson('/api/v1/manifest-checker/field/profile/security/two-factor')
+            ->assertOk()
+            ->assertJsonPath('data.enabled', false);
+    }
+
+    public function test_id_photo_request_accepts_uploaded_photo_and_approval_uses_it(): void
+    {
+        $request = $this->post('/api/v1/manifest-checker/field/profile/id-photo-request', [
+            'reason' => 'Please replace my ID photo.',
+            'photo' => UploadedFile::fake()->image('replacement-id.jpg'),
+        ], ['Accept' => 'application/json'])
+            ->assertCreated()
+            ->assertJsonPath('data.status', 'pending')
+            ->json('data');
+
+        $this->assertStringStartsWith('https://cdn.npis.test/', (string) ($request['payload']['proposedPhotoUrl'] ?? ''));
+
+        $this->withHeader('Authorization', 'Bearer '.$this->token)
+            ->postJson('/api/v1/manifest-checker/account-requests/'.$request['requestId'].'/approve', [
+                'note' => 'Photo approved.',
+            ])->assertOk();
+
+        $this->assertSame($request['payload']['proposedPhotoUrl'], $this->officer->fresh()->photo_url);
+    }
+
+    public function test_manifests_return_stable_passenger_ids_actions_and_full_nin_record(): void
+    {
+        $manifest = $this->makeManifest('mf_passenger_rows', 'PHC 900 ZZ', [
+            ['name' => 'Chiamaka Okafor', 'seat' => '03', 'verdict' => 'mismatch'],
+        ]);
+
+        $this->getJson('/api/v1/manifest-checker/field/search?q=PHC 900 ZZ')
+            ->assertOk()
+            ->assertJsonPath('data.manifest.passengers.0.passengerId', 'pax_mf_passenger_rows_0')
+            ->assertJsonPath('data.manifest.passengers.0.actions.0', 'resolve')
+            ->assertJsonPath('data.manifest.passengers.0.identity.ninRecord.name', 'Chiamaka Okafor')
+            ->assertJsonStructure(['data' => ['manifest' => ['passengers' => [[
+                'passengerId', 'seat', 'fullName', 'status', 'actions', 'identity' => ['manifestRecord', 'ninRecord', 'matches'],
+            ]]]]]);
+
+        $this->getJson('/api/v1/manifest-checker/field/manifests/'.$manifest->id.'/passengers')
+            ->assertOk()
+            ->assertJsonPath('data.data.0.passengerId', 'pax_mf_passenger_rows_0')
+            ->assertJsonPath('data.counts.all', 1);
     }
 
     public function test_evidence_can_be_uploaded_directly(): void
@@ -191,15 +260,24 @@ class EmfFieldWorkflowTest extends EmfApiTestCase
             ->assertCreated()->json('data');
         $checkId = $workspace['checkId'];
 
-        $this->postJson('/api/v1/manifest-checker/field/checks/'.$checkId.'/priority-alert', [
+        $this->post('/api/v1/manifest-checker/field/checks/'.$checkId.'/priority-alert', [
             'category' => 'security_threat_distress',
             'severity' => 'critical',
             'actionTaken' => 'vehicle_detained',
             'note' => 'Vehicle-wide security threat at the checkpoint.',
-        ])->assertOk()
+            'checkpoint' => 'Lekki Test Checkpoint',
+            'vehicleType' => 'Toyota Hiace',
+            'subjectName' => 'Unidentified male',
+            'occurredAt' => '2026-11-28T13:52:00+01:00',
+            'evidenceFiles' => [UploadedFile::fake()->image('scene.jpg')],
+        ], ['Accept' => 'application/json'])
+            ->assertOk()
             ->assertJsonPath('data.scope', 'vehicle')
             ->assertJsonPath('data.hold.held', true)
-            ->assertJsonPath('data.check.status', 'on_hold');
+            ->assertJsonPath('data.check.status', 'on_hold')
+            ->assertJsonPath('data.evidenceCount', 1)
+            ->assertJsonPath('data.checkpoint', 'Lekki Test Checkpoint')
+            ->assertJsonPath('data.occurredAt', Carbon::parse('2026-11-28T13:52:00+01:00')->toIso8601String());
 
         $second = $this->makeManifest('mf_report_hold', 'AKW 222 BB', [
             ['name' => 'Ngozi Eze', 'seat' => '02'],
@@ -281,7 +359,12 @@ class EmfFieldWorkflowTest extends EmfApiTestCase
 
         $this->getJson('/api/v1/manifest-checker/field/manifests/'.$hotel->id)
             ->assertOk()
-            ->assertJsonPath('data.property.name', 'Presidential Hotel');
+            ->assertJsonPath('data.property.name', 'Presidential Hotel')
+            ->assertJsonPath('data.passengers.0.room', '214')
+            ->assertJsonPath('data.passengers.0.passengerId', 'pax_mf_hotel_001_0')
+            ->assertJsonStructure(['data' => ['passengers' => [[
+                'passengerId', 'actions', 'identity' => ['manifestRecord', 'ninRecord'],
+            ]]]]);
 
         $this->getJson('/api/v1/manifest-checker/field/search?q=MNF-999999-001')
             ->assertOk()

@@ -106,7 +106,7 @@ class EmfFieldHomeService
             'found' => true,
             'query' => $query,
             'message' => 'Manifest found.',
-            'manifest' => $this->presenter->manifest($manifest, true),
+            'manifest' => $this->presenter->manifest($manifest, true, true),
             'latestCheck' => $check ? $this->presenter->check($check) : null,
         ];
     }

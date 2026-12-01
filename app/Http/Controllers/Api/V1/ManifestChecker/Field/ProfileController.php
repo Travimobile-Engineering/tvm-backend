@@ -2,14 +2,17 @@
 
 namespace App\Http\Controllers\Api\V1\ManifestChecker\Field;
 
+use App\Contracts\NpisCloudStorage;
 use App\Http\Controllers\Api\V1\ManifestChecker\EmfApiController;
 use App\Http\Requests\Emf\Field\AccountRequestRequest;
 use App\Http\Requests\Emf\Field\AppearanceRequest;
 use App\Http\Requests\Emf\Field\ChangePasswordRequest;
+use App\Http\Requests\Emf\Field\IdPhotoRequest;
 use App\Http\Requests\Emf\Field\NotificationPreferencesRequest;
 use App\Http\Requests\Emf\Field\PhoneUpdateRequest;
 use App\Http\Requests\Emf\Field\SecurityRequest;
 use App\Http\Requests\Emf\Field\SupportRequest;
+use App\Http\Requests\Emf\Field\TwoFactorConfirmRequest;
 use App\Models\Emf\OfficerRequest;
 use App\Services\Emf\Field\EmfFieldAccountService;
 use Illuminate\Http\JsonResponse;
@@ -17,7 +20,10 @@ use Illuminate\Http\Request;
 
 class ProfileController extends EmfApiController
 {
-    public function __construct(private readonly EmfFieldAccountService $account) {}
+    public function __construct(
+        private readonly EmfFieldAccountService $account,
+        private readonly NpisCloudStorage $cloud,
+    ) {}
 
     public function show(Request $request): JsonResponse
     {
@@ -27,6 +33,39 @@ class ProfileController extends EmfApiController
     public function updateSecurity(SecurityRequest $request): JsonResponse
     {
         return $this->success($this->account->updateSecurity($this->officer($request), $request->validated(), $request), 'Security settings updated.');
+    }
+
+    public function twoFactorStatus(Request $request): JsonResponse
+    {
+        return $this->success($this->account->twoFactorStatus($this->officer($request)), 'Two-factor authentication status.');
+    }
+
+    public function setupTwoFactor(Request $request): JsonResponse
+    {
+        return $this->success($this->account->setupTwoFactor($this->officer($request), $request), 'Two-factor setup started.', 201);
+    }
+
+    public function confirmTwoFactor(TwoFactorConfirmRequest $request): JsonResponse
+    {
+        return $this->success(
+            $this->account->confirmTwoFactor($this->officer($request), (string) $request->string('code'), $request),
+            'Two-factor authentication enabled.',
+        );
+    }
+
+    public function regenerateBackupCodes(Request $request): JsonResponse
+    {
+        return $this->success(
+            $this->account->regenerateBackupCodes($this->officer($request), $request),
+            'Backup codes regenerated.',
+        );
+    }
+
+    public function disableTwoFactor(Request $request): JsonResponse
+    {
+        $this->account->disableTwoFactor($this->officer($request), $request);
+
+        return $this->success($this->account->twoFactorStatus($this->officer($request)), 'Two-factor authentication disabled.');
     }
 
     public function updateAppearance(AppearanceRequest $request): JsonResponse
@@ -59,10 +98,23 @@ class ProfileController extends EmfApiController
         );
     }
 
-    public function requestIdPhoto(AccountRequestRequest $request): JsonResponse
+    public function requestIdPhoto(IdPhotoRequest $request): JsonResponse
     {
+        $payload = $request->validated();
+        $photoUrl = $payload['photoUrl'] ?? null;
+
+        if ($request->hasFile('photo')) {
+            $upload = $this->cloud->uploadFile($request->file('photo'), 'emf/officers/id-photo-requests');
+            $photoUrl = $upload['url'];
+        }
+
         return $this->success(
-            $this->account->requestIdPhoto($this->officer($request), (string) $request->string('reason'), $request),
+            $this->account->requestIdPhoto(
+                $this->officer($request),
+                (string) ($payload['reason'] ?? 'Replacement officer ID photo requested.'),
+                $photoUrl,
+                $request,
+            ),
             'Replacement ID photo request sent.',
             201,
         );
