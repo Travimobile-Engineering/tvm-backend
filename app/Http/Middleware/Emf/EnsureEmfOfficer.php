@@ -28,8 +28,8 @@ class EnsureEmfOfficer
             throw NpisApiException::make(401, 'UNAUTHENTICATED', 'Your session has expired. Sign in again.');
         }
 
-        if ($session->officer->status === 'suspended') {
-            throw NpisApiException::make(403, 'FORBIDDEN', 'This account is suspended.');
+        if (in_array($session->officer->status, ['suspended', 'deactivated'], true)) {
+            throw NpisApiException::make(403, 'FORBIDDEN', 'This account is not active.');
         }
 
         $request->attributes->set('emf_officer', $session->officer);

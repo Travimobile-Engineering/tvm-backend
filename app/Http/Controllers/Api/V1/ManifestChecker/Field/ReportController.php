@@ -55,8 +55,9 @@ class ReportController extends EmfApiController
 
         foreach ((array) $request->file('evidenceFiles', []) as $file) {
             $upload = $this->cloud->uploadFile($file, 'emf/reports');
+            $mime = (string) $file->getMimeType();
             $evidence[] = [
-                'type' => 'photo',
+                'type' => str_starts_with($mime, 'audio/') ? 'voice_note' : 'photo',
                 'fileUrl' => $upload['url'],
                 'fileSize' => $file->getSize(),
             ];
@@ -103,7 +104,7 @@ class ReportController extends EmfApiController
         $fileSize = $payload['fileSize'] ?? null;
 
         if ($request->hasFile('file')) {
-            $upload = uploadFile($request, 'file', 'emf/reports');
+            $upload = $this->cloud->uploadFile($request->file('file'), 'emf/reports');
             $fileUrl = $upload['url'];
             $fileSize = $request->file('file')?->getSize();
         }

@@ -68,6 +68,25 @@ return [
         'temporary_password_ttl' => 86400,
     ],
 
+    'two_factor' => [
+        'challenge_ttl' => (int) env('EMF_TWO_FACTOR_CHALLENGE_TTL', 300),
+        'issuer' => env('EMF_TWO_FACTOR_ISSUER', 'Nigeria Police Force'),
+    ],
+
+    'biometric' => [
+        'device_ttl' => (int) env('EMF_BIOMETRIC_DEVICE_TTL', 2592000),
+    ],
+
+    'webauthn' => [
+        'rp_id' => env('EMF_WEBAUTHN_RP_ID'),
+        'rp_name' => env('EMF_WEBAUTHN_RP_NAME', 'NTEM Field'),
+        'allowed_origins' => array_values(array_filter(array_map(
+            static fn (string $origin): string => trim($origin),
+            explode(',', (string) env('EMF_WEBAUTHN_ORIGINS', '')),
+        ))),
+        'challenge_ttl' => (int) env('EMF_WEBAUTHN_CHALLENGE_TTL', 300),
+    ],
+
     'field' => [
         'ops_room_phone' => env('EMF_OPS_ROOM_PHONE', '+234 803 000 0000'),
         'flag_reasons' => [
@@ -85,6 +104,10 @@ return [
             'refusal' => 'Refusal to cooperate / hostile',
             'kidnapping' => 'Suspected kidnapping / duress',
             'contraband' => 'Contraband / security threat',
+            'overloading_unmanifested' => 'Overloading / unmanifested',
+            'vehicle_evaded_stop' => 'Vehicle evaded stop',
+            'security_threat_distress' => 'Security threat / distress',
+            'other' => 'Other',
         ],
         'escalation_actions' => [
             'vehicle_detained' => 'Vehicle detained at checkpoint',

@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\V1\ManifestChecker\AccessGrantController;
+use App\Http\Controllers\Api\V1\ManifestChecker\AccountRequestController;
 use App\Http\Controllers\Api\V1\ManifestChecker\AlertController;
 use App\Http\Controllers\Api\V1\ManifestChecker\AnalyticsController;
 use App\Http\Controllers\Api\V1\ManifestChecker\AuditLogController;
@@ -21,6 +22,11 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('v1/manifest-checker')->middleware([NpisRequestId::class, 'throttle:180,1'])->group(function (): void {
     Route::post('auth/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
     Route::post('auth/activate', [AuthController::class, 'activate'])->middleware('throttle:10,1');
+    Route::post('auth/two-factor/verify', [AuthController::class, 'verifyTwoFactor'])->middleware('throttle:10,1');
+    Route::post('auth/devices/verify', [AuthController::class, 'verifyDevice'])->middleware('throttle:20,1');
+    Route::post('auth/session/renew', [AuthController::class, 'renewSession'])->middleware('throttle:20,1');
+    Route::post('auth/passkeys/options', [AuthController::class, 'passkeyAuthenticationOptions'])->middleware('throttle:20,1');
+    Route::post('auth/passkeys/authenticate', [AuthController::class, 'authenticatePasskey'])->middleware('throttle:10,1');
 
     /*
     |--------------------------------------------------------------------------
@@ -35,6 +41,11 @@ Route::prefix('v1/manifest-checker')->middleware([NpisRequestId::class, 'throttl
     Route::middleware('emf.auth')->group(function (): void {
         Route::get('auth/me', [AuthController::class, 'me']);
         Route::post('auth/logout', [AuthController::class, 'logout']);
+        Route::post('auth/devices/register', [AuthController::class, 'registerDevice']);
+        Route::post('auth/passkeys/register/options', [AuthController::class, 'passkeyRegistrationOptions']);
+        Route::post('auth/passkeys/register', [AuthController::class, 'registerPasskey']);
+        Route::get('auth/passkeys', [AuthController::class, 'passkeys']);
+        Route::delete('auth/passkeys/{passkey}', [AuthController::class, 'deletePasskey']);
 
         Route::get('meta', [MetaController::class, 'meta'])->middleware('emf.can:dashboard:read');
         Route::get('meta/states', [MetaController::class, 'states']);
@@ -131,6 +142,11 @@ Route::prefix('v1/manifest-checker')->middleware([NpisRequestId::class, 'throttl
         Route::post('officers/{officer}/reset-password', [OfficerController::class, 'resetPassword'])->middleware('emf.can:officers:manage');
         Route::post('officers/{officer}/suspend', [OfficerController::class, 'suspend'])->middleware('emf.can:officers:manage');
         Route::post('officers/{officer}/reactivate', [OfficerController::class, 'reactivate'])->middleware('emf.can:officers:manage');
+
+        Route::get('account-requests', [AccountRequestController::class, 'index'])->middleware('emf.can:officers:read');
+        Route::get('account-requests/{officerRequest}', [AccountRequestController::class, 'show'])->middleware('emf.can:officers:read');
+        Route::post('account-requests/{officerRequest}/approve', [AccountRequestController::class, 'approve'])->middleware('emf.can:officers:manage');
+        Route::post('account-requests/{officerRequest}/reject', [AccountRequestController::class, 'reject'])->middleware('emf.can:officers:manage');
 
         Route::get('devices', [OfficerController::class, 'devices'])->middleware('emf.can:officers:read');
         Route::post('devices/{device}/approve', [OfficerController::class, 'approveDevice'])->middleware('emf.can:officers:manage');

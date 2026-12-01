@@ -24,6 +24,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string|null $boarding_point
  * @property Carbon|null $checked_at
  * @property int|null $identity_confidence
+ * @property string|null $room
+ * @property Carbon|null $check_in_at
+ * @property Carbon|null $check_out_at
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property-read Manifest|null $manifest
@@ -38,11 +41,18 @@ class ManifestPassenger extends Model
 
     protected $keyType = 'string';
 
-    protected $fillable = ['id', 'manifest_id', 'full_name', 'nin', 'seat', 'verdict', 'watchlist_entry_id', 'sex', 'dob', 'phone', 'photo_url', 'nin_record', 'boarding_point', 'checked_at', 'identity_confidence'];
+    protected $fillable = ['id', 'manifest_id', 'full_name', 'nin', 'seat', 'verdict', 'watchlist_entry_id', 'sex', 'dob', 'phone', 'photo_url', 'nin_record', 'boarding_point', 'checked_at', 'identity_confidence', 'room', 'check_in_at', 'check_out_at'];
 
     protected function casts(): array
     {
-        return ['checked_at' => 'datetime', 'dob' => 'date:Y-m-d', 'nin_record' => 'array', 'identity_confidence' => 'integer'];
+        return [
+            'checked_at' => 'datetime',
+            'dob' => 'date:Y-m-d',
+            'nin_record' => 'array',
+            'identity_confidence' => 'integer',
+            'check_in_at' => 'datetime',
+            'check_out_at' => 'datetime',
+        ];
     }
 
     /**

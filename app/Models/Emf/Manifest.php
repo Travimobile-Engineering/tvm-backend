@@ -33,6 +33,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string $arrival_status
  * @property Carbon|null $cleared_at
  * @property string|null $clearance_reference
+ * @property string|null $vehicle_type
+ * @property string|null $property_type
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property-read Collection<int, ManifestPassenger> $passengers
@@ -50,7 +52,7 @@ class Manifest extends Model
 
     protected $keyType = 'string';
 
-    protected $fillable = ['id', 'manifest_number', 'mode', 'operator', 'vehicle_registration', 'driver_name', 'route_origin', 'route_destination', 'seats', 'passenger_count', 'checked_count', 'duty_point_id', 'state_code', 'lga_id', 'verdict', 'departed_at', 'expected_arrival_at', 'checked_by_officer_id', 'checked_at', 'source', 'notes', 'arrival_status', 'cleared_at', 'clearance_reference'];
+    protected $fillable = ['id', 'manifest_number', 'mode', 'operator', 'vehicle_registration', 'driver_name', 'route_origin', 'route_destination', 'seats', 'passenger_count', 'checked_count', 'duty_point_id', 'state_code', 'lga_id', 'verdict', 'departed_at', 'expected_arrival_at', 'checked_by_officer_id', 'checked_at', 'source', 'notes', 'arrival_status', 'cleared_at', 'clearance_reference', 'vehicle_type', 'property_type'];
 
     protected function casts(): array
     {

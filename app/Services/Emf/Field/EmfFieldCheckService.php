@@ -311,6 +311,136 @@ class EmfFieldCheckService
     }
 
     /**
+     * Raise a vehicle-wide priority alert and hold the whole vehicle.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    public function vehicleAlert(FieldCheck $check, array $payload, Officer $officer, Request $request): array
+    {
+        $manifest = $check->manifest;
+        $category = (string) $payload['category'];
+        $severity = (string) ($payload['severity'] ?? 'critical');
+        $actionTaken = (string) ($payload['actionTaken'] ?? 'vehicle_detained');
+        $reference = $this->escalationReference();
+
+        $incident = $this->incidents->create([
+            'title' => 'Vehicle priority alert — '.$category,
+            'type' => 'vehicle_escalation',
+            'category' => $category,
+            'severity' => $severity,
+            'summary' => $payload['note'] ?? 'Vehicle-wide priority alert raised from the field manifest check.',
+            'manifestId' => data_get($manifest, 'id'),
+            'location' => data_get($manifest, 'dutyPoint.name') ?? data_get($officer, 'dutyPoint.name') ?? 'Checkpoint',
+            'dutyPointId' => $check->duty_point_id,
+            'assigneeId' => $payload['assigneeId'] ?? null,
+            'source' => 'field_app',
+        ], $officer, $request);
+
+        $incident->forceFill([
+            'category' => $category,
+            'report_state' => 'escalated',
+            'signed_at' => now(),
+            'signed_by' => $officer->id,
+            'linked_vehicle' => data_get($manifest, 'vehicle_registration'),
+            'occurred_at' => now(),
+            'metadata' => array_merge($incident->metadata ?? [], [
+                'fieldCheckId' => $check->id,
+                'scope' => 'vehicle',
+                'category' => $category,
+                'actionTaken' => $actionTaken,
+                'escalationReference' => $reference,
+            ]),
+        ])->save();
+
+        $alert = Alert::create([
+            'id' => 'al_'.Str::lower((string) Str::ulid()),
+            'alert_number' => $this->alertNumber(),
+            'type' => 'critical',
+            'title' => 'Vehicle priority alert — '.(data_get($manifest, 'vehicle_registration') ?? data_get($manifest, 'manifest_number') ?? 'vehicle'),
+            'summary' => $payload['note'] ?? 'Vehicle-wide priority alert from the field app.',
+            'subject_type' => 'vehicle',
+            'subject_id' => data_get($manifest, 'id'),
+            'manifest_id' => data_get($manifest, 'id'),
+            'confidence' => null,
+            'mode' => data_get($manifest, 'mode'),
+            'route' => $manifest ? $manifest->route_origin.' → '.$manifest->route_destination : null,
+            'duty_point_id' => $check->duty_point_id,
+            'state_code' => data_get($manifest, 'state_code') ?? $officer->state_code,
+            'lga_id' => data_get($manifest, 'lga_id') ?? $officer->lga_id,
+            'status' => 'escalated',
+            'sla_seconds' => 120,
+            'detected_at' => now(),
+            'verified_at' => now(),
+            'match_rule' => 'Field vehicle escalation',
+            'metadata' => [
+                'incidentId' => $incident->id,
+                'fieldCheckId' => $check->id,
+                'scope' => 'vehicle',
+                'category' => $category,
+                'actionTaken' => $actionTaken,
+                'escalationReference' => $reference,
+            ],
+        ]);
+
+        AlertAction::create([
+            'alert_id' => $alert->id,
+            'action' => 'escalated',
+            'note' => $payload['note'] ?? 'Vehicle-wide priority alert sent to command ops room.',
+            'actor_id' => $officer->id,
+            'metadata' => ['category' => $category, 'actionTaken' => $actionTaken, 'scope' => 'vehicle'],
+        ]);
+
+        $incident->forceFill(['alert_id' => $alert->id])->save();
+
+        $check->forceFill([
+            'status' => 'on_hold',
+            'hold_at' => now(),
+            'hold_reason' => $category,
+            'ops_alert_reference' => $reference,
+            'incident_id' => $incident->id,
+        ])->save();
+        $this->refreshCounts($check);
+
+        if ($manifest) {
+            FieldManifestEvent::create([
+                'manifest_id' => $manifest->id,
+                'event_type' => 'vehicle_priority_alert',
+                'location' => data_get($manifest, 'dutyPoint.name') ?? data_get($officer, 'dutyPoint.name') ?? 'Checkpoint',
+                'logged_at' => now(),
+                'source' => 'manual',
+                'note' => 'Vehicle-wide priority alert '.$reference,
+                'actor_id' => $officer->id,
+            ]);
+        }
+
+        $this->audit->record($officer, 'field.vehicle_priority_alert', 'incident', $incident->id, 'Vehicle priority alert '.$reference.' sent to ops room', 'warning', ['alertId' => $alert->id], $request);
+
+        return [
+            'message' => 'Vehicle-wide priority alert sent to the command ops room.',
+            'scope' => 'vehicle',
+            'escalationReference' => $reference,
+            'alertId' => $alert->id,
+            'alertNumber' => $alert->alert_number,
+            'incidentId' => $incident->id,
+            'incidentNumber' => $incident->incident_number,
+            'hold' => [
+                'held' => true,
+                'heldAt' => $check->hold_at?->toIso8601String(),
+                'reason' => $category,
+                'opsAlertReference' => $reference,
+            ],
+            'opsRoom' => $officer->ops_room ?? 'State command operations room',
+            'instructions' => [
+                'Keep the vehicle at the checkpoint.',
+                'Do not release the vehicle until the ops room confirms.',
+                'The ops room will call you within 5 minutes.',
+            ],
+            'check' => $this->presenter->workspace($check->fresh(['seats.passenger', 'manifest', 'officer', 'incident'])),
+        ];
+    }
+
+    /**
      * @param  array<string, mixed>  $payload
      * @return array<string, mixed>
      */

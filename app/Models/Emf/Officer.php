@@ -55,6 +55,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property-read Collection<int, Device> $devices
  * @property-read Collection<int, FieldCheck> $fieldChecks
  * @property-read Collection<int, SupportRequest> $supportRequests
+ * @property-read Collection<int, OfficerRequest> $requests
+ * @property-read Collection<int, Passkey> $passkeys
  * @property-read Officer|null $creator
  */
 class Officer extends Model
@@ -147,6 +149,22 @@ class Officer extends Model
     public function supportRequests(): HasMany
     {
         return $this->hasMany(SupportRequest::class, 'officer_id');
+    }
+
+    /**
+     * @return HasMany<OfficerRequest, $this>
+     */
+    public function requests(): HasMany
+    {
+        return $this->hasMany(OfficerRequest::class, 'officer_id');
+    }
+
+    /**
+     * @return HasMany<Passkey, $this>
+     */
+    public function passkeys(): HasMany
+    {
+        return $this->hasMany(Passkey::class, 'officer_id');
     }
 
     /**

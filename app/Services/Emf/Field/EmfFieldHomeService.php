@@ -13,7 +13,10 @@ use Illuminate\Support\Str;
 
 class EmfFieldHomeService
 {
-    public function __construct(private readonly EmfFieldPresenter $presenter) {}
+    public function __construct(
+        private readonly EmfFieldPresenter $presenter,
+        private readonly EmfFieldHotelService $hotels,
+    ) {}
 
     /**
      * @return array<string, mixed>
@@ -59,6 +62,7 @@ class EmfFieldHomeService
                     ...$this->presenter->manifest($manifest),
                     'canStartCheck' => in_array($manifest->arrival_status, ['arrived', 'in_transit'], true) || $manifest->departed_at !== null,
                 ])->values()->all(),
+            'myHotels' => array_slice($this->hotels->hotels($officer)['data'], 0, 5),
             'recentlyChecked' => $this->recentChecks($officer, 4),
             'serverTime' => now()->toIso8601String(),
         ];
@@ -82,10 +86,17 @@ class EmfFieldHomeService
             ->first();
 
         if (! $manifest) {
+            $roadMessage = 'No NTEM manifest matches this plate today. No commercial bus carrying passengers without one is an offence.';
+            $hotelMessage = 'No NTEM guest manifest matches this ID tonight. Check the ID with the front desk, or report the hotel if it has guests but no manifest.';
+
             return [
                 'found' => false,
                 'query' => $query,
-                'message' => 'No NTEM manifest matches this plate today. No commercial bus carrying passengers without one is an offence.',
+                'message' => Str::startsWith(Str::upper($query), 'MNF-') ? $hotelMessage : $roadMessage,
+                'messages' => [
+                    'road' => $roadMessage,
+                    'hospitality' => $hotelMessage,
+                ],
             ];
         }
 
