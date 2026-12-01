@@ -20,7 +20,7 @@ class OfficerController extends EmfApiController
     public function index(Request $request): JsonResponse
     {
         $filters = $request->validate([
-            'status' => ['sometimes', 'in:pending_activation,on_duty,off_duty,suspended'],
+            'status' => ['sometimes', 'in:pending_activation,on_duty,off_duty,suspended,deactivated'],
             'grant' => ['sometimes', 'in:free,active'],
             'search' => ['sometimes', 'string', 'max:120'],
             'stateCode' => ['sometimes', 'string', 'max:8'],

@@ -134,6 +134,8 @@ class EmfAccessService
             'status' => $status,
             'approved_by' => $officer->id,
             'approved_at' => now(),
+            'device_key_hash' => $status === 'blocked' ? null : $device->device_key_hash,
+            'device_key_expires_at' => $status === 'blocked' ? null : $device->device_key_expires_at,
         ])->save();
 
         $this->audit->record($officer, 'device.'.$status, 'device', $device->id, ucfirst($status).' device '.$device->device_name, 'done', [], $request);

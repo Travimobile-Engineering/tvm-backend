@@ -1,0 +1,359 @@
+<?php
+
+namespace Tests\Feature\Emf;
+
+use App\Models\Emf\Manifest;
+use App\Models\Emf\ManifestPassenger;
+use App\Services\Emf\TotpService;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Routing\Middleware\ThrottleRequests;
+
+class EmfFieldWorkflowTest extends EmfApiTestCase
+{
+    public function test_officer_can_sign_in_with_email_and_legacy_service_number(): void
+    {
+        $this->postJson('/api/v1/manifest-checker/auth/login', [
+            'email' => 'ada@test.local',
+            'password' => 'Password@123',
+        ])->assertOk()
+            ->assertJsonPath('data.officer.email', 'ada@test.local')
+            ->assertJsonPath('data.officer.serviceNumber', 'NPF-1001');
+
+        $this->postJson('/api/v1/manifest-checker/auth/login', [
+            'serviceNumber' => 'NPF-1001',
+            'password' => 'Password@123',
+        ])->assertOk();
+    }
+
+    public function test_two_factor_challenge_can_be_verified_with_authenticator_or_backup_code(): void
+    {
+        $this->withoutMiddleware(ThrottleRequests::class);
+
+        $security = $this->putJson('/api/v1/manifest-checker/field/profile/security', [
+            'twoFactorEnabled' => true,
+            'generateBackupCodes' => true,
+        ])->assertOk()->json('data');
+
+        $secret = $security['twoFactorSetup']['secret'];
+        $backupCode = $security['backupCodes'][0];
+
+        $challenge = $this->postJson('/api/v1/manifest-checker/auth/login', [
+            'email' => 'ada@test.local',
+            'password' => 'Password@123',
+        ])->assertOk()
+            ->assertJsonPath('data.twoFactorRequired', true)
+            ->json('data');
+
+        $code = $this->totpCode($secret);
+
+        $verified = $this->postJson('/api/v1/manifest-checker/auth/two-factor/verify', [
+            'challengeToken' => $challenge['challengeToken'],
+            'code' => $code,
+        ])->assertOk()->json('data');
+
+        $this->withHeader('Authorization', 'Bearer '.$verified['token'])
+            ->getJson('/api/v1/manifest-checker/auth/me')
+            ->assertOk();
+
+        $secondChallenge = $this->postJson('/api/v1/manifest-checker/auth/login', [
+            'email' => 'ada@test.local',
+            'password' => 'Password@123',
+        ])->assertOk()->json('data');
+
+        $this->postJson('/api/v1/manifest-checker/auth/two-factor/verify', [
+            'challengeToken' => $secondChallenge['challengeToken'],
+            'code' => $backupCode,
+        ])->assertOk();
+    }
+
+    public function test_evidence_can_be_uploaded_directly(): void
+    {
+        $response = $this->post('/api/v1/manifest-checker/field/media/upload', [
+            'file' => UploadedFile::fake()->image('checkpoint.jpg'),
+            'type' => 'photo',
+        ], ['Accept' => 'application/json']);
+
+        $response->assertCreated()
+            ->assertJsonPath('data.type', 'photo')
+            ->assertJsonStructure(['data' => ['fileUrl', 'fileSize', 'mimeType', 'fileName', 'evidence']]);
+
+        $this->assertStringStartsWith('https://cdn.npis.test/', (string) $response->json('data.fileUrl'));
+    }
+
+    public function test_biometric_device_registration_verification_and_session_renewal(): void
+    {
+        $this->putJson('/api/v1/manifest-checker/field/profile/security', [
+            'biometricEnabled' => true,
+        ])->assertOk();
+
+        $registered = $this->postJson('/api/v1/manifest-checker/auth/devices/register', [
+            'deviceName' => 'Tecno Spark 10',
+            'platform' => 'android',
+        ])->assertOk()->json('data');
+
+        $this->postJson('/api/v1/manifest-checker/auth/devices/verify', [
+            'deviceId' => $registered['device']['deviceId'],
+            'deviceToken' => $registered['deviceToken'],
+        ])->assertOk()
+            ->assertJsonPath('data.verified', true);
+
+        $this->postJson('/api/v1/manifest-checker/auth/session/renew', [
+            'deviceId' => $registered['device']['deviceId'],
+            'deviceToken' => $registered['deviceToken'],
+        ])->assertOk()
+            ->assertJsonStructure(['data' => ['token', 'expiresAt', 'deviceToken']]);
+    }
+
+    public function test_account_deactivation_and_id_photo_requests_can_be_tracked_and_approved(): void
+    {
+        $target = $this->makeOfficer('off_target', 'NPF-4001', 'Target Officer', 'target@test.local', 'duty_officer', 'dp_test');
+        $targetToken = (string) $this->postJson('/api/v1/manifest-checker/auth/login', [
+            'email' => 'target@test.local',
+            'password' => 'Password@123',
+        ])->assertOk()->json('data.token');
+
+        $request = $this->withHeader('Authorization', 'Bearer '.$targetToken)
+            ->postJson('/api/v1/manifest-checker/field/profile/deactivation-request', [
+                'reason' => 'Leaving the command next month.',
+            ])->assertCreated()
+            ->assertJsonPath('data.status', 'pending')
+            ->json('data');
+
+        $this->withHeader('Authorization', 'Bearer '.$targetToken)
+            ->getJson('/api/v1/manifest-checker/field/profile/requests?type=deactivation')
+            ->assertOk()
+            ->assertJsonPath('data.data.0.requestId', $request['requestId']);
+
+        $this->withHeader('Authorization', 'Bearer '.$targetToken)
+            ->getJson('/api/v1/manifest-checker/field/profile/deactivation-request')
+            ->assertOk()
+            ->assertJsonPath('data.requestId', $request['requestId'])
+            ->assertJsonPath('data.status', 'pending');
+
+        $this->withHeader('Authorization', 'Bearer '.$this->token)
+            ->postJson('/api/v1/manifest-checker/account-requests/'.$request['requestId'].'/approve', [
+                'note' => 'Approved by the state command.',
+            ])->assertOk()
+            ->assertJsonPath('data.status', 'approved');
+
+        $this->assertSame('deactivated', $target->fresh()->status);
+
+        $this->postJson('/api/v1/manifest-checker/auth/login', [
+            'email' => 'target@test.local',
+            'password' => 'Password@123',
+        ])->assertForbidden()
+            ->assertJsonPath('data.code', 'ACCOUNT_DEACTIVATED');
+
+        $photoRequest = $this->withHeader('Authorization', 'Bearer '.$this->token)
+            ->postJson('/api/v1/manifest-checker/field/profile/id-photo-request', [
+                'reason' => 'My ID photo is old.',
+            ])->assertCreated()->json('data');
+
+        $this->withHeader('Authorization', 'Bearer '.$this->token)
+            ->postJson('/api/v1/manifest-checker/account-requests/'.$photoRequest['requestId'].'/approve', [
+                'photoUrl' => 'https://cdn.example.test/new-id-photo.jpg',
+            ])->assertOk();
+
+        $this->assertSame('https://cdn.example.test/new-id-photo.jpg', $this->officer->fresh()->photo_url);
+    }
+
+    public function test_officer_can_update_phone_directly_and_manage_passkey_options(): void
+    {
+        $this->putJson('/api/v1/manifest-checker/field/profile/phone', [
+            'phone' => '+2348039999999',
+        ])->assertOk()
+            ->assertJsonPath('data.phone', '+2348039999999');
+
+        $options = $this->postJson('/api/v1/manifest-checker/auth/passkeys/register/options')
+            ->assertOk()
+            ->assertJsonStructure(['data' => ['challenge', 'publicKey' => ['challenge', 'rp', 'user', 'pubKeyCredParams']]])
+            ->json('data');
+
+        $this->assertSame($options['challenge'], $options['publicKey']['challenge']);
+
+        $this->getJson('/api/v1/manifest-checker/auth/passkeys')
+            ->assertOk()
+            ->assertJsonCount(0, 'data.data');
+
+        $this->postJson('/api/v1/manifest-checker/auth/passkeys/options', [
+            'email' => 'ada@test.local',
+        ])->assertOk()
+            ->assertJsonStructure(['data' => ['challenge', 'publicKey' => ['rpId', 'allowCredentials']]]);
+    }
+
+    public function test_vehicle_wide_priority_alert_and_critical_report_auto_hold(): void
+    {
+        $manifest = $this->makeManifest('mf_vehicle_alert', 'AKW 111 AA', [
+            ['name' => 'Emeka Nwosu', 'seat' => '01'],
+        ]);
+
+        $workspace = $this->postJson('/api/v1/manifest-checker/field/manifests/'.$manifest->id.'/checks')
+            ->assertCreated()->json('data');
+        $checkId = $workspace['checkId'];
+
+        $this->postJson('/api/v1/manifest-checker/field/checks/'.$checkId.'/priority-alert', [
+            'category' => 'security_threat_distress',
+            'severity' => 'critical',
+            'actionTaken' => 'vehicle_detained',
+            'note' => 'Vehicle-wide security threat at the checkpoint.',
+        ])->assertOk()
+            ->assertJsonPath('data.scope', 'vehicle')
+            ->assertJsonPath('data.hold.held', true)
+            ->assertJsonPath('data.check.status', 'on_hold');
+
+        $second = $this->makeManifest('mf_report_hold', 'AKW 222 BB', [
+            ['name' => 'Ngozi Eze', 'seat' => '02'],
+        ]);
+        $secondCheck = $this->postJson('/api/v1/manifest-checker/field/manifests/'.$second->id.'/checks')
+            ->assertCreated()->json('data');
+
+        $report = $this->postJson('/api/v1/manifest-checker/field/reports', [
+            'category' => 'security_threat_distress',
+            'severity' => 'critical',
+            'note' => 'Critical security threat reported for the whole vehicle.',
+            'manifestId' => $second->id,
+            'linkedVehicle' => 'AKW 222 BB',
+            'vehicleType' => 'Toyota Hiace',
+            'subjectName' => 'Unidentified male',
+            'checkpoint' => 'Lekki Test Checkpoint',
+            'occurredAt' => '2026-11-28T13:52:00+01:00',
+        ])->assertCreated()
+            ->assertJsonPath('data.scope', 'vehicle')
+            ->assertJsonPath('data.hold.held', true)
+            ->json('data');
+
+        $this->assertNotEmpty($report['alertId']);
+        $this->assertSame('Toyota Hiace', $report['vehicleType']);
+        $this->assertSame('Unidentified male', $report['subjectName']);
+        $this->assertSame('Lekki Test Checkpoint', $report['checkpoint']);
+
+        $this->getJson('/api/v1/manifest-checker/field/checks/'.$secondCheck['checkId'])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'on_hold');
+    }
+
+    public function test_report_meta_exposes_all_road_categories_and_hotel_workflows(): void
+    {
+        $meta = $this->getJson('/api/v1/manifest-checker/field/reports/meta')
+            ->assertOk()
+            ->json('data');
+
+        $keys = array_column($meta['incidentCategories'], 'key');
+        $this->assertContains('overloading_unmanifested', $keys);
+        $this->assertContains('vehicle_evaded_stop', $keys);
+        $this->assertContains('security_threat_distress', $keys);
+
+        $hotel = $this->makeManifest('mf_hotel_001', 'MNF-300326-002', [
+            ['name' => 'Chiamaka Okafor', 'seat' => '214'],
+        ], 'arrived', [
+            'mode' => 'hospitality',
+            'operator' => 'Presidential Hotel',
+            'route_origin' => '14 Aba Road, GRA Phase 2',
+            'property_type' => '3-star hotel',
+            'seats' => 28,
+            'passenger_count' => 42,
+        ]);
+
+        ManifestPassenger::query()->where('manifest_id', $hotel->id)->update([
+            'room' => '214',
+            'check_in_at' => now()->subHour(),
+        ]);
+
+        $hotels = $this->getJson('/api/v1/manifest-checker/field/hotels')
+            ->assertOk()
+            ->json('data.data');
+
+        $this->assertCount(1, $hotels);
+        $hotelId = $hotels[0]['hotelId'];
+
+        $this->getJson('/api/v1/manifest-checker/field/hotels/'.$hotelId.'/manifests?range=30d')
+            ->assertOk()
+            ->assertJsonPath('data.data.0.manifestNumber', 'MNF-300326-002');
+
+        $this->getJson('/api/v1/manifest-checker/field/hotels/'.$hotelId.'/manifests/calendar?month='.now()->format('Y-m'))
+            ->assertOk()
+            ->assertJsonStructure(['data' => ['month', 'days']]);
+
+        $this->getJson('/api/v1/manifest-checker/field/manifests/'.$hotel->id.'/guests')
+            ->assertOk()
+            ->assertJsonPath('data.counts.all', 1)
+            ->assertJsonPath('data.data.0.room', '214');
+
+        $this->getJson('/api/v1/manifest-checker/field/manifests/'.$hotel->id)
+            ->assertOk()
+            ->assertJsonPath('data.property.name', 'Presidential Hotel');
+
+        $this->getJson('/api/v1/manifest-checker/field/search?q=MNF-999999-001')
+            ->assertOk()
+            ->assertJsonPath('data.found', false)
+            ->assertJsonPath('data.message', 'No NTEM guest manifest matches this ID tonight. Check the ID with the front desk, or report the hotel if it has guests but no manifest.');
+    }
+
+    private function totpCode(string $secret): string
+    {
+        /** @var TotpService $totp */
+        $totp = app(TotpService::class);
+
+        $reflection = new \ReflectionClass($totp);
+        $decode = $reflection->getMethod('base32Decode');
+        $decode->setAccessible(true);
+        $codeAt = $reflection->getMethod('codeAt');
+        $codeAt->setAccessible(true);
+
+        return $codeAt->invoke($totp, $decode->invoke($totp, $secret), (int) floor(time() / 30));
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $passengers
+     * @param  array<string, mixed>  $overrides
+     */
+    private function makeManifest(string $id, string $numberOrPlate, array $passengers, string $arrivalStatus = 'arrived', array $overrides = []): Manifest
+    {
+        $mode = (string) ($overrides['mode'] ?? 'road');
+        $manifest = Manifest::query()->create(array_merge([
+            'id' => $id,
+            'manifest_number' => $mode === 'hospitality' ? $numberOrPlate : 'MF-26-'.strtoupper(substr(md5($id), 0, 5)),
+            'mode' => $mode,
+            'operator' => 'Toyota Hiace',
+            'vehicle_registration' => $mode === 'road' ? $numberOrPlate : null,
+            'driver_name' => 'Sunday Pepple',
+            'route_origin' => 'Mile 3 Park, Lagos',
+            'route_destination' => 'Utako, Abuja',
+            'seats' => count($passengers),
+            'passenger_count' => count($passengers),
+            'checked_count' => 0,
+            'duty_point_id' => 'dp_test',
+            'state_code' => 'LA',
+            'lga_id' => 'lga_test',
+            'verdict' => 'unverified',
+            'arrival_status' => $arrivalStatus,
+            'departed_at' => now()->subHours(2),
+            'expected_arrival_at' => now()->addHour(),
+            'source' => 'operator_api',
+        ], $overrides));
+
+        foreach ($passengers as $index => $passenger) {
+            ManifestPassenger::create([
+                'id' => 'pax_'.$id.'_'.$index,
+                'manifest_id' => $manifest->id,
+                'full_name' => $passenger['name'],
+                'nin' => $passenger['nin'] ?? (string) (22345678900 + $index),
+                'seat' => $passenger['seat'],
+                'verdict' => $passenger['verdict'] ?? 'clear',
+                'sex' => 'F',
+                'dob' => '1992-05-14',
+                'phone' => '+234803111'.str_pad((string) $index, 4, '0', STR_PAD_LEFT),
+                'photo_url' => 'https://i.pravatar.cc/96?img='.(20 + $index),
+                'nin_record' => [
+                    'name' => $passenger['name'],
+                    'dob' => '1992-05-14',
+                    'sex' => 'F',
+                    'phone' => '+234803111'.str_pad((string) $index, 4, '0', STR_PAD_LEFT),
+                ],
+                'boarding_point' => 'Mile 3 Park, Lagos',
+            ]);
+        }
+
+        return $manifest;
+    }
+}

@@ -3,6 +3,8 @@
 use App\Http\Controllers\Api\V1\ManifestChecker\Field\AlertController;
 use App\Http\Controllers\Api\V1\ManifestChecker\Field\CheckController;
 use App\Http\Controllers\Api\V1\ManifestChecker\Field\HomeController;
+use App\Http\Controllers\Api\V1\ManifestChecker\Field\HotelController;
+use App\Http\Controllers\Api\V1\ManifestChecker\Field\MediaController;
 use App\Http\Controllers\Api\V1\ManifestChecker\Field\ProfileController;
 use App\Http\Controllers\Api\V1\ManifestChecker\Field\ReportController;
 use App\Http\Middleware\Npis\NpisRequestId;
@@ -18,6 +20,15 @@ Route::prefix('v1/manifest-checker/field')->middleware([NpisRequestId::class, 't
         Route::get('manifests/upcoming', [HomeController::class, 'upcoming'])->middleware('emf.can:manifests:read');
         Route::get('manifests/recent', [HomeController::class, 'recent'])->middleware('emf.can:manifests:read');
         Route::get('manifests/{manifest}/upcoming', [HomeController::class, 'upcomingManifest'])->middleware('emf.can:manifests:read');
+        Route::get('manifests/{manifest}/guests', [HotelController::class, 'guests'])->middleware('emf.can:manifests:read');
+        Route::get('manifests/{manifest}', [HotelController::class, 'manifest'])->middleware('emf.can:manifests:read');
+
+        Route::get('hotels', [HotelController::class, 'index'])->middleware('emf.can:manifests:read');
+        Route::get('hotels/{hotel}/manifests/calendar', [HotelController::class, 'calendar'])->middleware('emf.can:manifests:read');
+        Route::get('hotels/{hotel}/manifests', [HotelController::class, 'manifests'])->middleware('emf.can:manifests:read');
+        Route::get('hotels/{hotel}', [HotelController::class, 'show'])->middleware('emf.can:manifests:read');
+
+        Route::post('media/upload', [MediaController::class, 'upload'])->middleware('emf.can:incidents:manage');
 
         Route::post('manifests/{manifest}/checks', [CheckController::class, 'start'])->middleware('emf.can:manifests:check');
         Route::get('checks/{check}', [CheckController::class, 'show'])->middleware('emf.can:manifests:read');
@@ -27,6 +38,7 @@ Route::prefix('v1/manifest-checker/field')->middleware([NpisRequestId::class, 't
         Route::post('checks/{check}/seats/{passenger}/resolve', [CheckController::class, 'resolve'])->middleware('emf.can:manifests:check');
         Route::post('checks/{check}/seats/{passenger}/escalate', [CheckController::class, 'escalate'])->middleware('emf.can:manifests:check');
         Route::post('checks/{check}/seats/{passenger}/reveal', [CheckController::class, 'reveal'])->middleware('emf.can:manifests:check');
+        Route::post('checks/{check}/priority-alert', [CheckController::class, 'vehicleAlert'])->middleware('emf.can:manifests:check');
         Route::post('checks/{check}/hold', [CheckController::class, 'hold'])->middleware('emf.can:manifests:check');
         Route::post('checks/{check}/hold/acknowledge', [CheckController::class, 'acknowledgeHold'])->middleware('emf.can:manifests:check');
         Route::post('checks/{check}/release', [CheckController::class, 'release'])->middleware('emf.can:manifests:check');
@@ -52,6 +64,14 @@ Route::prefix('v1/manifest-checker/field')->middleware([NpisRequestId::class, 't
         Route::put('profile/appearance', [ProfileController::class, 'updateAppearance']);
         Route::put('profile/notifications', [ProfileController::class, 'updateNotifications']);
         Route::post('profile/password', [ProfileController::class, 'changePassword']);
+        Route::put('profile/phone', [ProfileController::class, 'updatePhone']);
+        Route::post('profile/phone', [ProfileController::class, 'updatePhone']);
+        Route::get('profile/requests', [ProfileController::class, 'requests']);
+        Route::get('profile/requests/{officerRequest}', [ProfileController::class, 'requestDetail']);
+        Route::post('profile/deactivation-request', [ProfileController::class, 'requestDeactivation']);
+        Route::get('profile/deactivation-request', [ProfileController::class, 'deactivationStatus']);
+        Route::post('profile/id-photo-request', [ProfileController::class, 'requestIdPhoto']);
+        Route::get('profile/id-photo-request', [ProfileController::class, 'idPhotoStatus']);
         Route::get('profile/sessions', [ProfileController::class, 'sessions']);
         Route::delete('profile/sessions/others', [ProfileController::class, 'revokeOtherSessions']);
         Route::delete('profile/sessions/{session}', [ProfileController::class, 'revokeSession']);

@@ -11,6 +11,7 @@ use App\Http\Requests\Emf\Field\NoteRequest;
 use App\Http\Requests\Emf\Field\ReleaseRequest;
 use App\Http\Requests\Emf\Field\ResolveSeatRequest;
 use App\Http\Requests\Emf\Field\RevealRequest;
+use App\Http\Requests\Emf\Field\VehicleAlertRequest;
 use App\Models\Emf\FieldCheck;
 use App\Models\Emf\Manifest;
 use App\Models\Emf\ManifestPassenger;
@@ -84,6 +85,14 @@ class CheckController extends EmfApiController
         $this->guardCheck($check, $officer);
 
         return $this->success($this->checks->hold($check, $request->validated(), $officer, $request), 'Bus held.');
+    }
+
+    public function vehicleAlert(VehicleAlertRequest $request, FieldCheck $check): JsonResponse
+    {
+        $officer = $this->officer($request);
+        $this->guardCheck($check, $officer);
+
+        return $this->success($this->checks->vehicleAlert($check, $request->validated(), $officer, $request), 'Vehicle priority alert sent.');
     }
 
     public function acknowledgeHold(Request $request, FieldCheck $check): JsonResponse

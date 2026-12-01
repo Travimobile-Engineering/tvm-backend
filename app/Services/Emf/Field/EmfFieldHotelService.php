@@ -1,0 +1,348 @@
+<?php
+
+namespace App\Services\Emf\Field;
+
+use App\Exceptions\NpisApiException;
+use App\Models\Emf\Manifest;
+use App\Models\Emf\ManifestPassenger;
+use App\Models\Emf\Officer;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
+
+class EmfFieldHotelService
+{
+    public function __construct(private readonly EmfFieldPresenter $presenter) {}
+
+    public static function hotelId(string $name): string
+    {
+        return 'htl_'.substr(hash('sha256', Str::lower(trim($name))), 0, 16);
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @return array<string, mixed>
+     */
+    public function hotels(Officer $officer, array $filters = []): array
+    {
+        $query = $this->baseQuery($officer)
+            ->when($filters['search'] ?? null, function (Builder $builder, string $search): void {
+                $like = '%'.$search.'%';
+                $builder->where(fn (Builder $inner) => $inner->where('operator', 'like', $like)
+                    ->orWhere('route_origin', 'like', $like));
+            });
+
+        $operators = (clone $query)->distinct()->orderBy('operator')->pluck('operator')->all();
+        $items = collect($operators)->map(fn (string $name): array => $this->hotelSummary($officer, $name))->values()->all();
+
+        return [
+            'data' => $items,
+            'count' => count($items),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function hotel(Officer $officer, string $hotelId): array
+    {
+        $name = $this->operatorForId($officer, $hotelId);
+        $recent = $this->baseQuery($officer)->where('operator', $name)->latest('created_at')->limit(10)->get();
+
+        return [
+            'hotel' => $this->hotelSummary($officer, $name),
+            'recentManifests' => $recent->map(fn (Manifest $manifest): array => $this->manifestSummary($manifest))->values()->all(),
+            'stats' => [
+                'manifestsLast7Days' => $this->baseQuery($officer)->where('operator', $name)->where('created_at', '>=', now()->subDays(7))->count(),
+                'manifestsLast30Days' => $this->baseQuery($officer)->where('operator', $name)->where('created_at', '>=', now()->subDays(30))->count(),
+                'guestsLast30Days' => $this->baseQuery($officer)->where('operator', $name)->where('created_at', '>=', now()->subDays(30))->sum('passenger_count'),
+            ],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @return array<string, mixed>
+     */
+    public function manifests(Officer $officer, string $hotelId, array $filters): array
+    {
+        $name = $this->operatorForId($officer, $hotelId);
+        [$from, $to, $label] = $this->range($filters);
+        $page = max(1, (int) ($filters['page'] ?? 1));
+        $pageSize = min(100, max(1, (int) ($filters['pageSize'] ?? 25)));
+
+        $query = $this->baseQuery($officer)
+            ->where('operator', $name)
+            ->when($from, fn (Builder $builder, Carbon $date) => $builder->where('created_at', '>=', $date))
+            ->when($to, fn (Builder $builder, Carbon $date) => $builder->where('created_at', '<=', $date))
+            ->when($filters['search'] ?? null, function (Builder $builder, string $search): void {
+                $like = '%'.$search.'%';
+                $builder->where(fn (Builder $inner) => $inner->where('manifest_number', 'like', $like)
+                    ->orWhere('route_destination', 'like', $like));
+            });
+
+        $total = (clone $query)->count();
+        $items = $query->orderByDesc('created_at')->offset(($page - 1) * $pageSize)->limit($pageSize)->get()
+            ->map(fn (Manifest $manifest): array => $this->manifestSummary($manifest))->values()->all();
+
+        return [
+            'hotel' => $this->hotelSummary($officer, $name),
+            'range' => $label,
+            'from' => $from?->toIso8601String(),
+            'to' => $to?->toIso8601String(),
+            'data' => $items,
+            'counts' => [
+                'manifests' => $total,
+                'guests' => (clone $query)->sum('passenger_count'),
+            ],
+            'pagination' => [
+                'page' => $page,
+                'pageSize' => $pageSize,
+                'totalItems' => $total,
+                'totalPages' => max(1, (int) ceil($total / $pageSize)),
+            ],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function calendar(Officer $officer, string $hotelId, ?string $month = null, ?string $date = null): array
+    {
+        $name = $this->operatorForId($officer, $hotelId);
+        $month = $month ?: now()->format('Y-m');
+        $start = Carbon::createFromFormat('Y-m-d', $month.'-01')->startOfMonth();
+        $end = $start->copy()->endOfMonth();
+
+        $manifests = $this->baseQuery($officer)
+            ->where('operator', $name)
+            ->whereBetween('created_at', [$start, $end])
+            ->get()
+            ->groupBy(fn (Manifest $manifest): string => $manifest->created_at->format('Y-m-d'));
+
+        $days = [];
+        for ($day = $start->copy(); $day->lte($end); $day->addDay()) {
+            $key = $day->format('Y-m-d');
+            $count = $manifests->get($key, collect())->count();
+            $days[] = [
+                'date' => $key,
+                'day' => (int) $day->format('j'),
+                'weekday' => $day->format('D'),
+                'hasManifest' => $count > 0,
+                'manifestCount' => $count,
+                'isToday' => $day->isToday(),
+                'isSelected' => $date === $key,
+            ];
+        }
+
+        $selected = $date ? $manifests->get($date, collect())->map(fn (Manifest $manifest): array => $this->manifestSummary($manifest))->values()->all() : [];
+
+        return [
+            'hotel' => $this->hotelSummary($officer, $name),
+            'month' => $start->format('Y-m'),
+            'monthLabel' => $start->format('F Y'),
+            'selectedDate' => $date,
+            'selectedDateManifests' => $selected,
+            'selectedDateMessage' => $date && $selected === [] ? 'No manifest submitted for '.Carbon::parse($date)->format('j M Y') : null,
+            'days' => $days,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @return array<string, mixed>
+     */
+    public function guests(Officer $officer, Manifest $manifest, array $filters): array
+    {
+        if ($manifest->state_code !== null && $manifest->state_code !== $officer->state_code) {
+            throw NpisApiException::make(404, 'NOT_FOUND', 'This register is outside your state command.');
+        }
+
+        $manifest->loadMissing(['passengers']);
+        $tab = (string) ($filters['tab'] ?? 'all');
+        $search = trim((string) ($filters['search'] ?? ''));
+
+        $guests = $manifest->passengers->map(fn (ManifestPassenger $passenger): array => $this->guest($passenger));
+        $filtered = $guests
+            ->when($search !== '', function (Collection $collection) use ($search): Collection {
+                $needle = Str::lower($search);
+
+                return $collection->filter(fn (array $guest): bool => str_contains(Str::lower((string) $guest['fullName']), $needle)
+                    || str_contains(Str::lower((string) $guest['room']), $needle)
+                    || str_contains((string) $guest['ninMasked'], $search));
+            })
+            ->when($tab === 'need_action', fn (Collection $collection): Collection => $collection->where('status', 'need_action'))
+            ->when($tab === 'verified', fn (Collection $collection): Collection => $collection->where('status', 'verified'))
+            ->values();
+
+        return [
+            'manifest' => $this->presenter->manifest($manifest),
+            'tab' => $tab,
+            'counts' => [
+                'all' => $guests->count(),
+                'needAction' => $guests->where('status', 'need_action')->count(),
+                'verified' => $guests->where('status', 'verified')->count(),
+                'pending' => $guests->where('status', 'pending')->count(),
+            ],
+            'data' => $filtered->all(),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function hotelSummary(Officer $officer, string $name): array
+    {
+        $manifests = $this->baseQuery($officer)->where('operator', $name)->get();
+        $latest = $manifests->sortByDesc('created_at')->first();
+        $needAction = $manifests->sum(fn (Manifest $manifest): int => $this->needActionCount($manifest));
+
+        return [
+            'hotelId' => self::hotelId($name),
+            'name' => $name,
+            'address' => $latest?->route_origin,
+            'category' => $latest?->property_type,
+            'manifestCount' => $manifests->count(),
+            'activeManifests' => $manifests->whereNull('checked_at')->count(),
+            'needAction' => $needAction,
+            'lastManifestAt' => $latest?->created_at?->toIso8601String(),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function manifestSummary(Manifest $manifest): array
+    {
+        $manifest->loadMissing(['passengers']);
+        $needAction = $this->needActionCount($manifest);
+        $verified = $manifest->passengers->filter(fn (ManifestPassenger $passenger): bool => $passenger->verdict === 'clear' && $passenger->checked_at !== null)->count();
+
+        return [
+            'manifestId' => $manifest->id,
+            'manifestNumber' => $manifest->manifest_number,
+            'operator' => $manifest->operator,
+            'propertyType' => $manifest->property_type,
+            'address' => $manifest->route_origin,
+            'submittedAt' => $manifest->created_at?->toIso8601String(),
+            'guestCount' => $manifest->passenger_count ?: $manifest->passengers->count(),
+            'roomCount' => $manifest->seats ?: $manifest->passengers->count(),
+            'verifiedCount' => $verified,
+            'needActionCount' => $needAction,
+            'checkedAt' => $manifest->checked_at?->toIso8601String(),
+            'status' => $manifest->checked_at !== null ? 'checked' : ($needAction > 0 ? 'needs_action' : 'pending'),
+            'verdict' => $manifest->verdict,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function guest(ManifestPassenger $passenger): array
+    {
+        $status = 'pending';
+        if (in_array($passenger->verdict, ['flagged', 'mismatch', 'unverified'], true)) {
+            $status = 'need_action';
+        } elseif ($passenger->verdict === 'clear' && $passenger->checked_at !== null) {
+            $status = 'verified';
+        }
+
+        return [
+            'guestId' => $passenger->id,
+            'passengerId' => $passenger->id,
+            'room' => $passenger->room ?? $passenger->seat,
+            'fullName' => $passenger->full_name,
+            'initials' => $this->initials($passenger->full_name),
+            'status' => $status,
+            'verdict' => $passenger->verdict,
+            'reason' => $passenger->verdict !== 'clear' ? 'nin_check' : null,
+            'note' => null,
+            'photoUrl' => $passenger->photo_url,
+            'age' => $passenger->dob?->age,
+            'sex' => $passenger->sex,
+            'ninMasked' => $this->mask($passenger->nin),
+            'phoneMasked' => $this->mask($passenger->phone),
+            'checkInAt' => $passenger->check_in_at?->toIso8601String(),
+            'checkOutAt' => $passenger->check_out_at?->toIso8601String(),
+            'checkedAt' => $passenger->checked_at?->toIso8601String(),
+            'badge' => $passenger->verdict === 'flagged' || $passenger->verdict === 'mismatch' ? 'flag' : null,
+        ];
+    }
+
+    /**
+     * @return Builder<Manifest>
+     */
+    private function baseQuery(Officer $officer): Builder
+    {
+        return Manifest::query()
+            ->where('mode', 'hospitality')
+            ->where('state_code', $officer->state_code)
+            ->when($officer->duty_point_id, fn (Builder $query, string $point) => $query->where(fn (Builder $inner) => $inner->whereNull('duty_point_id')->orWhere('duty_point_id', $point)));
+    }
+
+    private function operatorForId(Officer $officer, string $hotelId): string
+    {
+        $operators = $this->baseQuery($officer)->distinct()->pluck('operator')->all();
+
+        foreach ($operators as $operator) {
+            if (self::hotelId((string) $operator) === $hotelId) {
+                return (string) $operator;
+            }
+        }
+
+        throw NpisApiException::make(404, 'NOT_FOUND', 'Hotel not found in your duty area.');
+    }
+
+    private function needActionCount(Manifest $manifest): int
+    {
+        $manifest->loadMissing('passengers');
+
+        return $manifest->passengers->filter(fn (ManifestPassenger $passenger): bool => in_array($passenger->verdict, ['flagged', 'mismatch', 'unverified'], true))->count();
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @return array{0: Carbon|null, 1: Carbon|null, 2: string}
+     */
+    private function range(array $filters): array
+    {
+        if (! empty($filters['date'])) {
+            $date = Carbon::parse((string) $filters['date']);
+
+            return [$date->copy()->startOfDay(), $date->copy()->endOfDay(), 'date'];
+        }
+
+        if (! empty($filters['from']) || ! empty($filters['to'])) {
+            return [
+                ! empty($filters['from']) ? Carbon::parse((string) $filters['from'])->startOfDay() : null,
+                ! empty($filters['to']) ? Carbon::parse((string) $filters['to'])->endOfDay() : null,
+                'custom',
+            ];
+        }
+
+        $range = (string) ($filters['range'] ?? '7d');
+
+        return match ($range) {
+            '30d' => [now()->subDays(30), now(), '30d'],
+            'all' => [null, null, 'all'],
+            default => [now()->subDays(7), now(), '7d'],
+        };
+    }
+
+    private function initials(string $name): string
+    {
+        $parts = preg_split('/\s+/', trim($name)) ?: [];
+
+        return Str::upper(implode('', array_map(static fn (string $part): string => Str::substr($part, 0, 1), array_slice($parts, 0, 2))));
+    }
+
+    private function mask(?string $value): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        return str_repeat('•', max(0, strlen($value) - 4)).substr($value, -4);
+    }
+}

@@ -5,18 +5,26 @@ namespace App\Services\Emf\Field;
 use App\Exceptions\NpisApiException;
 use App\Models\Emf\AuditEvent;
 use App\Models\Emf\Officer;
+use App\Models\Emf\OfficerRequest;
 use App\Models\Emf\OfficerSession;
 use App\Models\Emf\SupportRequest;
 use App\Services\Emf\EmfAuditService;
+use App\Services\Emf\EmfAuthService;
+use App\Services\Emf\TotpService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 
 class EmfFieldAccountService
 {
-    public function __construct(private readonly EmfAuditService $audit) {}
+    public function __construct(
+        private readonly EmfAuditService $audit,
+        private readonly EmfAuthService $auth,
+        private readonly TotpService $totp,
+    ) {}
 
     /**
      * @return array<string, mixed>
@@ -65,6 +73,11 @@ class EmfFieldAccountService
             'preferences' => $officer->field_notification_preferences ?? $this->defaultPreferences(),
             'appearance' => ['theme' => $officer->theme],
             'recentActivity' => $this->activityPreview($officer),
+            'requests' => [
+                'pendingDeactivation' => $this->pendingRequest($officer, 'deactivation')?->id,
+                'pendingIdPhoto' => $this->pendingRequest($officer, 'id_photo')?->id,
+                'latest' => $this->requests($officer, [])['data'],
+            ],
         ];
     }
 
@@ -80,10 +93,14 @@ class EmfFieldAccountService
         $plainCodes = null;
 
         if ($twoFactor && ! $officer->two_factor_secret) {
-            $secret = Str::upper(Str::random(32));
+            $secret = $this->totp->generateSecret();
             $setup = [
                 'secret' => $secret,
-                'otpauthUrl' => 'otpauth://totp/'.rawurlencode('NTEM Field:'.$officer->service_number).'?secret='.$secret.'&issuer='.rawurlencode('Nigeria Police Force'),
+                'otpauthUrl' => $this->totp->otpauthUrl(
+                    $secret,
+                    $officer->email ?: $officer->service_number,
+                    (string) config('emf.two_factor.issuer', 'Nigeria Police Force'),
+                ),
             ];
             $officer->two_factor_secret = $secret;
         }
@@ -169,6 +186,8 @@ class EmfFieldAccountService
             ->whereNull('revoked_at')
             ->update(['revoked_at' => now()]);
 
+        $this->auth->revokeDeviceKeys($officer);
+
         $this->audit->record($officer, 'field.password_changed', 'officer', $officer->id, 'Changed password', 'done', [], $request);
     }
 
@@ -223,6 +242,8 @@ class EmfFieldAccountService
             ->where('officer_id', $officer->id)
             ->whereNull('revoked_at')
             ->update(['revoked_at' => now()]);
+
+        $this->auth->revokeDeviceKeys($officer);
 
         $this->audit->record($officer, 'field.all_sessions_revoked', 'officer', $officer->id, 'Signed out all devices', 'done', ['count' => $count], $request);
 
@@ -302,6 +323,255 @@ class EmfFieldAccountService
         $this->audit->record($officer, 'field.support_requested', 'support_request', $support->id, 'Raised '.$type.' request', 'done', [], $request);
 
         return $support;
+    }
+
+    /**
+     * Update the officer's phone number directly.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    public function updatePhone(Officer $officer, array $payload, Request $request): array
+    {
+        if (! empty($payload['currentPassword']) && ! Hash::check((string) $payload['currentPassword'], $officer->password_hash)) {
+            throw NpisApiException::make(422, 'VALIDATION_FAILED', 'The current password is incorrect.', [
+                'fields' => ['currentPassword' => 'Incorrect password'],
+            ]);
+        }
+
+        $phone = trim((string) $payload['phone']);
+        $officer->forceFill(['phone' => $phone])->save();
+
+        $this->audit->record($officer, 'field.phone_updated', 'officer', $officer->id, 'Updated phone number to '.$this->mask($phone), 'done', [], $request);
+
+        return [
+            'phone' => $officer->phone,
+            'phoneMasked' => $this->mask($officer->phone),
+            'updatedAt' => now()->toIso8601String(),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function requestDeactivation(Officer $officer, string $reason, Request $request): array
+    {
+        $existing = $this->pendingRequest($officer, 'deactivation');
+
+        if ($existing) {
+            return $this->requestContract($existing, true);
+        }
+
+        $model = $this->createOfficerRequest($officer, 'deactivation', [
+            'subject' => 'Account deactivation request',
+            'message' => $reason,
+            'payload' => ['reason' => $reason, 'requestedFrom' => 'field_app'],
+        ], $request);
+
+        $this->audit->record($officer, 'field.deactivation_requested', 'officer_request', $model->id, 'Requested account deactivation', 'warning', [], $request);
+
+        return $this->requestContract($model, true);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function requestIdPhoto(Officer $officer, string $reason, Request $request): array
+    {
+        $existing = $this->pendingRequest($officer, 'id_photo');
+
+        if ($existing) {
+            return $this->requestContract($existing, true);
+        }
+
+        $model = $this->createOfficerRequest($officer, 'id_photo', [
+            'subject' => 'Replacement officer ID photo request',
+            'message' => $reason,
+            'payload' => [
+                'reason' => $reason,
+                'currentPhotoUrl' => $officer->photo_url,
+                'requestedFrom' => 'field_app',
+            ],
+        ], $request);
+
+        $this->audit->record($officer, 'field.id_photo_requested', 'officer_request', $model->id, 'Requested a replacement ID photo', 'warning', [], $request);
+
+        return $this->requestContract($model, true);
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @return array<string, mixed>
+     */
+    public function requests(Officer $officer, array $filters): array
+    {
+        $page = max(1, (int) ($filters['page'] ?? 1));
+        $pageSize = min(100, max(1, (int) ($filters['pageSize'] ?? 25)));
+        $query = OfficerRequest::query()
+            ->where('officer_id', $officer->id)
+            ->when($filters['type'] ?? null, fn (Builder $builder, string $type) => $builder->where('request_type', $type))
+            ->when($filters['status'] ?? null, fn (Builder $builder, string $status) => $builder->where('status', $status));
+
+        $total = (clone $query)->count();
+
+        return [
+            'data' => $query->orderByDesc('created_at')->offset(($page - 1) * $pageSize)->limit($pageSize)->get()
+                ->map(fn (OfficerRequest $model): array => $this->requestContract($model))->all(),
+            'pagination' => [
+                'page' => $page,
+                'pageSize' => $pageSize,
+                'totalItems' => $total,
+                'totalPages' => max(1, (int) ceil($total / $pageSize)),
+            ],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function requestDetail(Officer $officer, OfficerRequest $model): array
+    {
+        if ($model->officer_id !== $officer->id) {
+            throw NpisApiException::make(404, 'NOT_FOUND', 'Request not found.');
+        }
+
+        return $this->requestContract($model, true);
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function latestRequest(Officer $officer, string $type): ?array
+    {
+        $model = OfficerRequest::query()
+            ->where('officer_id', $officer->id)
+            ->where('request_type', $type)
+            ->latest('created_at')
+            ->first();
+
+        return $model ? $this->requestContract($model, true) : null;
+    }
+
+    /**
+     * Command-side approval of an officer request.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    public function approveRequest(OfficerRequest $model, Officer $actor, array $payload, Request $request): array
+    {
+        if ($model->status !== 'pending') {
+            throw NpisApiException::make(409, 'INVALID_STATE', 'This request has already been reviewed.');
+        }
+
+        $model->forceFill([
+            'status' => 'approved',
+            'reviewed_by' => $actor->id,
+            'reviewed_at' => now(),
+            'decision_note' => $payload['note'] ?? null,
+        ])->save();
+
+        $officer = $model->officer;
+
+        if ($officer && $model->request_type === 'deactivation') {
+            $officer->forceFill(['status' => 'deactivated'])->save();
+            OfficerSession::query()->where('officer_id', $officer->id)->whereNull('revoked_at')->update(['revoked_at' => now()]);
+            $this->auth->revokeDeviceKeys($officer);
+        }
+
+        if ($officer && $model->request_type === 'id_photo' && ! empty($payload['photoUrl'])) {
+            $officer->forceFill(['photo_url' => (string) $payload['photoUrl']])->save();
+        }
+
+        $this->audit->record($actor, 'officer.request_approved', 'officer_request', $model->id, 'Approved '.$model->request_type.' request', 'done', ['officerId' => $model->officer_id], $request);
+
+        return $this->requestContract($model->fresh(['officer']), true);
+    }
+
+    /**
+     * Command-side rejection of an officer request.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    public function rejectRequest(OfficerRequest $model, Officer $actor, array $payload, Request $request): array
+    {
+        if ($model->status !== 'pending') {
+            throw NpisApiException::make(409, 'INVALID_STATE', 'This request has already been reviewed.');
+        }
+
+        $model->forceFill([
+            'status' => 'rejected',
+            'reviewed_by' => $actor->id,
+            'reviewed_at' => now(),
+            'decision_note' => $payload['note'] ?? null,
+        ])->save();
+
+        $this->audit->record($actor, 'officer.request_rejected', 'officer_request', $model->id, 'Rejected '.$model->request_type.' request', 'warning', ['officerId' => $model->officer_id], $request);
+
+        return $this->requestContract($model->fresh(['officer']), true);
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function createOfficerRequest(Officer $officer, string $type, array $payload, Request $request): OfficerRequest
+    {
+        return DB::transaction(fn (): OfficerRequest => OfficerRequest::create([
+            'id' => 'oreq_'.Str::lower((string) Str::ulid()),
+            'officer_id' => $officer->id,
+            'request_type' => $type,
+            'status' => 'pending',
+            'subject' => $payload['subject'],
+            'message' => $payload['message'] ?? null,
+            'payload' => $payload['payload'] ?? [],
+        ]));
+    }
+
+    private function pendingRequest(Officer $officer, string $type): ?OfficerRequest
+    {
+        return OfficerRequest::query()
+            ->where('officer_id', $officer->id)
+            ->where('request_type', $type)
+            ->where('status', 'pending')
+            ->latest('created_at')
+            ->first();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function requestContract(OfficerRequest $model, bool $detail = false): array
+    {
+        $data = [
+            'requestId' => $model->id,
+            'type' => $model->request_type,
+            'status' => $model->status,
+            'statusLabel' => match ($model->status) {
+                'approved' => 'Approved',
+                'rejected' => 'Rejected',
+                default => 'Pending approval',
+            },
+            'subject' => $model->subject,
+            'message' => $model->message,
+            'createdAt' => $model->created_at?->toIso8601String(),
+            'reviewedAt' => $model->reviewed_at?->toIso8601String(),
+            'decisionNote' => $model->decision_note,
+        ];
+
+        if ($detail) {
+            $data['payload'] = $model->payload ?? [];
+            $data['officer'] = $model->officer ? [
+                'officerId' => $model->officer->id,
+                'serviceNumber' => $model->officer->service_number,
+                'fullName' => $model->officer->full_name,
+                'email' => $model->officer->email,
+                'photoUrl' => $model->officer->photo_url,
+                'status' => $model->officer->status,
+            ] : null;
+        }
+
+        return $data;
     }
 
     /**

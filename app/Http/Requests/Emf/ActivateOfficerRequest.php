@@ -10,7 +10,8 @@ class ActivateOfficerRequest extends EmfRequest
     public function rules(): array
     {
         return [
-            'serviceNumber' => 'required|string|max:32',
+            'email' => 'nullable|required_without:serviceNumber|email|max:255',
+            'serviceNumber' => 'nullable|required_without:email|string|max:32',
             'token' => 'required|string|max:128',
             'password' => 'required|string|min:8|confirmed',
         ];

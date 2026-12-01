@@ -3,11 +3,14 @@
 namespace App\Http\Controllers\Api\V1\ManifestChecker\Field;
 
 use App\Http\Controllers\Api\V1\ManifestChecker\EmfApiController;
+use App\Http\Requests\Emf\Field\AccountRequestRequest;
 use App\Http\Requests\Emf\Field\AppearanceRequest;
 use App\Http\Requests\Emf\Field\ChangePasswordRequest;
 use App\Http\Requests\Emf\Field\NotificationPreferencesRequest;
+use App\Http\Requests\Emf\Field\PhoneUpdateRequest;
 use App\Http\Requests\Emf\Field\SecurityRequest;
 use App\Http\Requests\Emf\Field\SupportRequest;
+use App\Models\Emf\OfficerRequest;
 use App\Services\Emf\Field\EmfFieldAccountService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -40,6 +43,56 @@ class ProfileController extends EmfApiController
                 $request,
             ),
         ], 'Notification preferences updated.');
+    }
+
+    public function updatePhone(PhoneUpdateRequest $request): JsonResponse
+    {
+        return $this->success($this->account->updatePhone($this->officer($request), $request->validated(), $request), 'Phone number updated.');
+    }
+
+    public function requestDeactivation(AccountRequestRequest $request): JsonResponse
+    {
+        return $this->success(
+            $this->account->requestDeactivation($this->officer($request), (string) $request->string('reason'), $request),
+            'Account deactivation request sent.',
+            201,
+        );
+    }
+
+    public function requestIdPhoto(AccountRequestRequest $request): JsonResponse
+    {
+        return $this->success(
+            $this->account->requestIdPhoto($this->officer($request), (string) $request->string('reason'), $request),
+            'Replacement ID photo request sent.',
+            201,
+        );
+    }
+
+    public function deactivationStatus(Request $request): JsonResponse
+    {
+        return $this->success($this->account->latestRequest($this->officer($request), 'deactivation'), 'Deactivation request status.');
+    }
+
+    public function idPhotoStatus(Request $request): JsonResponse
+    {
+        return $this->success($this->account->latestRequest($this->officer($request), 'id_photo'), 'ID photo request status.');
+    }
+
+    public function requests(Request $request): JsonResponse
+    {
+        $filters = $request->validate([
+            'type' => ['sometimes', 'in:deactivation,id_photo'],
+            'status' => ['sometimes', 'in:pending,approved,rejected'],
+            'page' => ['sometimes', 'integer', 'min:1'],
+            'pageSize' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        return $this->success($this->account->requests($this->officer($request), $filters), 'My account requests.');
+    }
+
+    public function requestDetail(Request $request, OfficerRequest $officerRequest): JsonResponse
+    {
+        return $this->success($this->account->requestDetail($this->officer($request), $officerRequest), 'Account request detail.');
     }
 
     public function changePassword(ChangePasswordRequest $request): JsonResponse
