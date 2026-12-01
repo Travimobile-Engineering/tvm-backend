@@ -66,13 +66,27 @@ class HotelController extends EmfApiController
         $check = FieldCheck::query()->where('manifest_id', $manifest->id)->latest('started_at')->first();
 
         return $this->success([
-            ...$this->presenter->manifest($manifest, true),
+            ...$this->presenter->manifest($manifest, true, true),
             'summary' => $this->hotels->manifestSummary($manifest),
             'latestCheck' => $check ? $this->presenter->check($check) : null,
             'actions' => $manifest->mode === 'hospitality'
                 ? ['start_check', 'search_guests', 'report_incident', 'escalate']
                 : ['start_check', 'search_passengers', 'report_incident', 'escalate'],
         ], 'Manifest detail.');
+    }
+
+    public function passengers(Request $request, Manifest $manifest): JsonResponse
+    {
+        $this->guardState($manifest->state_code, $this->officer($request));
+
+        return $this->success([
+            'manifest' => $this->presenter->manifest($manifest),
+            'data' => $this->presenter->passengers($manifest),
+            'counts' => [
+                'all' => $manifest->passengers()->count(),
+                'needAction' => $manifest->passengers()->whereIn('verdict', ['flagged', 'mismatch', 'unverified'])->count(),
+            ],
+        ], 'Manifest passengers.');
     }
 
     public function guests(Request $request, Manifest $manifest): JsonResponse

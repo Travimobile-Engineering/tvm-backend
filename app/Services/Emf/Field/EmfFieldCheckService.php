@@ -9,11 +9,13 @@ use App\Models\Emf\FieldCheck;
 use App\Models\Emf\FieldCheckSeat;
 use App\Models\Emf\FieldManifestEvent;
 use App\Models\Emf\Incident;
+use App\Models\Emf\IncidentAttachment;
 use App\Models\Emf\Manifest;
 use App\Models\Emf\ManifestPassenger;
 use App\Models\Emf\Officer;
 use App\Services\Emf\EmfAuditService;
 use App\Services\Emf\EmfIncidentService;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -322,6 +324,8 @@ class EmfFieldCheckService
         $category = (string) $payload['category'];
         $severity = (string) ($payload['severity'] ?? 'critical');
         $actionTaken = (string) ($payload['actionTaken'] ?? 'vehicle_detained');
+        $occurredAt = isset($payload['occurredAt']) ? Carbon::parse((string) $payload['occurredAt']) : now();
+        $checkpoint = (string) ($payload['checkpoint'] ?? data_get($manifest, 'dutyPoint.name') ?? data_get($officer, 'dutyPoint.name') ?? 'Checkpoint');
         $reference = $this->escalationReference();
 
         $incident = $this->incidents->create([
@@ -331,7 +335,7 @@ class EmfFieldCheckService
             'severity' => $severity,
             'summary' => $payload['note'] ?? 'Vehicle-wide priority alert raised from the field manifest check.',
             'manifestId' => data_get($manifest, 'id'),
-            'location' => data_get($manifest, 'dutyPoint.name') ?? data_get($officer, 'dutyPoint.name') ?? 'Checkpoint',
+            'location' => $checkpoint,
             'dutyPointId' => $check->duty_point_id,
             'assigneeId' => $payload['assigneeId'] ?? null,
             'source' => 'field_app',
@@ -343,15 +347,37 @@ class EmfFieldCheckService
             'signed_at' => now(),
             'signed_by' => $officer->id,
             'linked_vehicle' => data_get($manifest, 'vehicle_registration'),
-            'occurred_at' => now(),
+            'occurred_at' => $occurredAt,
             'metadata' => array_merge($incident->metadata ?? [], [
                 'fieldCheckId' => $check->id,
                 'scope' => 'vehicle',
                 'category' => $category,
                 'actionTaken' => $actionTaken,
+                'vehicleType' => $payload['vehicleType'] ?? data_get($manifest, 'vehicle_type'),
+                'subjectName' => $payload['subjectName'] ?? null,
+                'checkpoint' => $checkpoint,
+                'occurredAt' => $occurredAt->toIso8601String(),
                 'escalationReference' => $reference,
             ]),
         ])->save();
+
+        $evidenceCount = 0;
+        foreach ((array) ($payload['evidence'] ?? []) as $evidence) {
+            if (! is_array($evidence) || empty($evidence['fileUrl'])) {
+                continue;
+            }
+
+            IncidentAttachment::create([
+                'id' => 'att_'.Str::lower((string) Str::ulid()),
+                'incident_id' => $incident->id,
+                'attachment_type' => $evidence['type'] ?? 'photo',
+                'file_url' => $evidence['fileUrl'],
+                'file_size' => $evidence['fileSize'] ?? null,
+                'duration_seconds' => $evidence['durationSeconds'] ?? null,
+                'uploaded_by' => $officer->id,
+            ]);
+            $evidenceCount++;
+        }
 
         $alert = Alert::create([
             'id' => 'al_'.Str::lower((string) Str::ulid()),
@@ -424,6 +450,9 @@ class EmfFieldCheckService
             'alertNumber' => $alert->alert_number,
             'incidentId' => $incident->id,
             'incidentNumber' => $incident->incident_number,
+            'occurredAt' => $occurredAt->toIso8601String(),
+            'checkpoint' => $checkpoint,
+            'evidenceCount' => $evidenceCount,
             'hold' => [
                 'held' => true,
                 'heldAt' => $check->hold_at?->toIso8601String(),

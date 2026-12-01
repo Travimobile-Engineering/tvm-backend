@@ -21,6 +21,7 @@ Route::prefix('v1/manifest-checker/field')->middleware([NpisRequestId::class, 't
         Route::get('manifests/recent', [HomeController::class, 'recent'])->middleware('emf.can:manifests:read');
         Route::get('manifests/{manifest}/upcoming', [HomeController::class, 'upcomingManifest'])->middleware('emf.can:manifests:read');
         Route::get('manifests/{manifest}/guests', [HotelController::class, 'guests'])->middleware('emf.can:manifests:read');
+        Route::get('manifests/{manifest}/passengers', [HotelController::class, 'passengers'])->middleware('emf.can:manifests:read');
         Route::get('manifests/{manifest}', [HotelController::class, 'manifest'])->middleware('emf.can:manifests:read');
 
         Route::get('hotels', [HotelController::class, 'index'])->middleware('emf.can:manifests:read');
@@ -61,6 +62,11 @@ Route::prefix('v1/manifest-checker/field')->middleware([NpisRequestId::class, 't
 
         Route::get('profile', [ProfileController::class, 'show']);
         Route::put('profile/security', [ProfileController::class, 'updateSecurity']);
+        Route::get('profile/security/two-factor', [ProfileController::class, 'twoFactorStatus']);
+        Route::post('profile/security/two-factor/setup', [ProfileController::class, 'setupTwoFactor']);
+        Route::post('profile/security/two-factor/confirm', [ProfileController::class, 'confirmTwoFactor']);
+        Route::post('profile/security/two-factor/backup-codes', [ProfileController::class, 'regenerateBackupCodes']);
+        Route::delete('profile/security/two-factor', [ProfileController::class, 'disableTwoFactor']);
         Route::put('profile/appearance', [ProfileController::class, 'updateAppearance']);
         Route::put('profile/notifications', [ProfileController::class, 'updateNotifications']);
         Route::post('profile/password', [ProfileController::class, 'changePassword']);

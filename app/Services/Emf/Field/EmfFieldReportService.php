@@ -100,7 +100,7 @@ class EmfFieldReportService
                 || $severity === 'critical'
                 || in_array($category, ['overloading_unmanifested', 'vehicle_evaded_stop', 'security_threat_distress'], true);
             $reportState = $offline ? 'queued' : ($vehicleLevel ? 'escalated' : 'open');
-            $checkpoint = $payload['checkpoint'] ?? $payload['location'] ?? $officer->dutyPoint->name ?? 'Checkpoint';
+            $checkpoint = $payload['checkpoint'] ?? $payload['place'] ?? $payload['location'] ?? $officer->dutyPoint->name ?? 'Checkpoint';
 
             $incident = Incident::create([
                 'id' => 'inc_'.Str::lower((string) Str::ulid()),
@@ -364,7 +364,7 @@ class EmfFieldReportService
             'escalationActions' => $this->keyedOptions((array) config('emf.field.escalation_actions', [])),
             'reportFields' => [
                 'required' => ['category', 'severity', 'occurredAt', 'note', 'checkpoint'],
-                'optional' => ['title', 'manifestId', 'linkedVehicle', 'vehicleType', 'subjectName', 'seat', 'room', 'propertyName', 'gpsLatitude', 'gpsLongitude', 'evidence', 'escalateToOps'],
+                'optional' => ['title', 'manifestId', 'linkedVehicle', 'vehicleType', 'subjectName', 'checkpoint', 'place', 'seat', 'room', 'propertyName', 'gpsLatitude', 'gpsLongitude', 'evidence', 'escalateToOps'],
             ],
         ];
     }
@@ -445,6 +445,7 @@ class EmfFieldReportService
             'reportSummary' => $incident->summary ?? $incident->title,
             'location' => $incident->location,
             'checkpoint' => $metadata['checkpoint'] ?? $incident->location,
+            'place' => $metadata['checkpoint'] ?? $incident->location,
             'vehicle' => $incident->linked_vehicle,
             'vehicleType' => $metadata['vehicleType'] ?? (data_get($manifest, 'mode') === 'hospitality' ? null : (data_get($manifest, 'vehicle_type') ?? data_get($manifest, 'operator'))),
             'propertyType' => data_get($manifest, 'property_type'),

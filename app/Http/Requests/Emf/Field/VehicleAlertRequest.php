@@ -16,10 +16,18 @@ class VehicleAlertRequest extends EmfRequest
             'severity' => ['sometimes', 'in:low,medium,high,critical'],
             'actionTaken' => ['sometimes', 'in:vehicle_detained,subject_isolated,vehicle_fled'],
             'note' => ['nullable', 'string', 'max:2000'],
+            'occurredAt' => ['nullable', 'date'],
+            'checkpoint' => ['nullable', 'string', 'max:200'],
+            'vehicleType' => ['nullable', 'string', 'max:64'],
+            'subjectName' => ['nullable', 'string', 'max:200'],
             'assigneeId' => ['nullable', 'string', 'exists:emf_officers,id'],
             'evidence' => ['sometimes', 'array'],
             'evidence.*.type' => ['required_with:evidence', 'in:photo,id_image,document,audio,voice_note'],
             'evidence.*.fileUrl' => ['required_with:evidence', 'url', 'max:2048'],
+            'evidence.*.fileSize' => ['nullable', 'integer', 'min:1'],
+            'evidence.*.durationSeconds' => ['nullable', 'integer', 'min:1'],
+            'evidenceFiles' => ['sometimes', 'array'],
+            'evidenceFiles.*' => ['file', 'max:10240'],
         ];
     }
 }

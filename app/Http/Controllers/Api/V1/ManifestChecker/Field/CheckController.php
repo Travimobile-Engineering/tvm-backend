@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1\ManifestChecker\Field;
 
+use App\Contracts\NpisCloudStorage;
 use App\Http\Controllers\Api\V1\ManifestChecker\EmfApiController;
 use App\Http\Requests\Emf\Field\ConfirmSeatRequest;
 use App\Http\Requests\Emf\Field\EscalateSeatRequest;
@@ -22,7 +23,10 @@ use Illuminate\Http\Request;
 
 class CheckController extends EmfApiController
 {
-    public function __construct(private readonly EmfFieldCheckService $checks) {}
+    public function __construct(
+        private readonly EmfFieldCheckService $checks,
+        private readonly NpisCloudStorage $cloud,
+    ) {}
 
     public function start(Request $request, Manifest $manifest): JsonResponse
     {
@@ -91,8 +95,19 @@ class CheckController extends EmfApiController
     {
         $officer = $this->officer($request);
         $this->guardCheck($check, $officer);
+        $payload = $request->validated();
 
-        return $this->success($this->checks->vehicleAlert($check, $request->validated(), $officer, $request), 'Vehicle priority alert sent.');
+        foreach ((array) $request->file('evidenceFiles', []) as $file) {
+            $upload = $this->cloud->uploadFile($file, 'emf/field/vehicle-alerts');
+            $mime = (string) $file->getMimeType();
+            $payload['evidence'][] = [
+                'type' => str_starts_with($mime, 'audio/') ? 'audio' : (in_array($mime, ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'], true) ? 'document' : 'photo'),
+                'fileUrl' => $upload['url'],
+                'fileSize' => $file->getSize(),
+            ];
+        }
+
+        return $this->success($this->checks->vehicleAlert($check, $payload, $officer, $request), 'Vehicle priority alert sent.');
     }
 
     public function acknowledgeHold(Request $request, FieldCheck $check): JsonResponse

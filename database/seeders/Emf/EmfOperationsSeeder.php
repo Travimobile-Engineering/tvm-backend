@@ -98,7 +98,7 @@ class EmfOperationsSeeder extends Seeder
                 'seats' => $mode === 'air' ? 120 : 18,
                 'passenger_count' => $passengerCount,
                 'checked_count' => $passengerCount,
-                'duty_point_id' => $points[($i - 1) % count($points)],
+                'duty_point_id' => $mode === 'hospitality' ? 'dp_hotel' : $points[($i - 1) % count($points)],
                 'state_code' => 'LA',
                 'lga_id' => $i % 2 === 0 ? 'lga_la_2' : 'lga_la_1',
                 'verdict' => 'clear',

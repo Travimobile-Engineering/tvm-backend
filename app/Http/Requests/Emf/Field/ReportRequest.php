@@ -19,6 +19,7 @@ class ReportRequest extends EmfRequest
             'manifestId' => ['nullable', 'string', 'exists:emf_manifests,id'],
             'location' => ['nullable', 'string', 'max:200'],
             'checkpoint' => ['nullable', 'string', 'max:200'],
+            'place' => ['nullable', 'string', 'max:200'],
             'linkedVehicle' => ['nullable', 'string', 'max:32'],
             'vehicleType' => ['nullable', 'string', 'max:64'],
             'subjectName' => ['nullable', 'string', 'max:200'],

@@ -132,6 +132,115 @@ class EmfFieldAccountService
     }
 
     /**
+     * @return array<string, mixed>
+     */
+    public function twoFactorStatus(Officer $officer): array
+    {
+        return [
+            'enabled' => $officer->two_factor_enabled,
+            'hasAuthenticator' => $officer->two_factor_secret !== null,
+            'backupCodesRemaining' => count($officer->backup_codes ?? []),
+            'methods' => array_values(array_filter([
+                $officer->two_factor_secret ? 'authenticator' : null,
+                ! empty($officer->backup_codes) ? 'backup_code' : null,
+            ])),
+            'recommendedSetup' => [
+                'POST /api/v1/manifest-checker/field/profile/security/two-factor/setup',
+                'POST /api/v1/manifest-checker/field/profile/security/two-factor/confirm',
+            ],
+        ];
+    }
+
+    /**
+     * Creates a pending authenticator secret and backup codes without enabling 2FA yet.
+     *
+     * @return array<string, mixed>
+     */
+    public function setupTwoFactor(Officer $officer, Request $request): array
+    {
+        if ($officer->two_factor_enabled) {
+            throw NpisApiException::make(409, 'TWO_FACTOR_ALREADY_ENABLED', 'Two-factor authentication is already enabled. Regenerate backup codes instead.');
+        }
+
+        $secret = $this->totp->generateSecret();
+        $plainCodes = collect(range(1, 8))->map(fn (): string => Str::upper(Str::random(10)))->all();
+
+        $officer->forceFill([
+            'two_factor_secret' => $secret,
+            'backup_codes' => array_map(fn (string $code): string => hash('sha256', $code), $plainCodes),
+        ])->save();
+
+        $this->audit->record($officer, 'field.two_factor_setup_started', 'officer', $officer->id, 'Started two-factor setup', 'done', [], $request);
+
+        return [
+            'secret' => $secret,
+            'otpauthUrl' => $this->totp->otpauthUrl(
+                $secret,
+                $officer->email ?: $officer->service_number,
+                (string) config('emf.two_factor.issuer', 'Nigeria Police Force'),
+            ),
+            'backupCodes' => $plainCodes,
+            'enabled' => false,
+            'nextStep' => 'Scan the QR/secret in an authenticator app, then POST a 6-digit code to /field/profile/security/two-factor/confirm.',
+        ];
+    }
+
+    /**
+     * Verifies the first authenticator code and enables 2FA.
+     *
+     * @return array<string, mixed>
+     */
+    public function confirmTwoFactor(Officer $officer, string $code, Request $request): array
+    {
+        if (! $officer->two_factor_secret) {
+            throw NpisApiException::make(409, 'TWO_FACTOR_SETUP_REQUIRED', 'Start two-factor setup first.');
+        }
+
+        if (! $this->totp->verify($officer->two_factor_secret, $code)) {
+            throw NpisApiException::make(422, 'INVALID_CODE', 'That authentication code is not valid. Try again.');
+        }
+
+        $officer->forceFill(['two_factor_enabled' => true])->save();
+        $this->audit->record($officer, 'field.two_factor_enabled', 'officer', $officer->id, 'Enabled two-factor authentication', 'done', [], $request);
+
+        return $this->twoFactorStatus($officer->fresh());
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function regenerateBackupCodes(Officer $officer, Request $request): array
+    {
+        if (! $officer->two_factor_secret) {
+            throw NpisApiException::make(409, 'TWO_FACTOR_SETUP_REQUIRED', 'Enable two-factor authentication before generating backup codes.');
+        }
+
+        $plainCodes = collect(range(1, 8))->map(fn (): string => Str::upper(Str::random(10)))->all();
+        $officer->forceFill([
+            'backup_codes' => array_map(fn (string $code): string => hash('sha256', $code), $plainCodes),
+        ])->save();
+
+        $this->audit->record($officer, 'field.two_factor_backup_codes', 'officer', $officer->id, 'Regenerated backup codes', 'warning', [], $request);
+
+        return [
+            'backupCodes' => $plainCodes,
+            'backupCodesRemaining' => count($plainCodes),
+            'generatedAt' => now()->toIso8601String(),
+        ];
+    }
+
+    public function disableTwoFactor(Officer $officer, Request $request): void
+    {
+        $officer->forceFill([
+            'two_factor_enabled' => false,
+            'two_factor_secret' => null,
+            'backup_codes' => null,
+        ])->save();
+
+        $this->audit->record($officer, 'field.two_factor_disabled', 'officer', $officer->id, 'Disabled two-factor authentication', 'warning', [], $request);
+    }
+
+    /**
      * @param  array<string, mixed>  $payload
      * @return array<string, mixed>
      */
@@ -376,7 +485,7 @@ class EmfFieldAccountService
     /**
      * @return array<string, mixed>
      */
-    public function requestIdPhoto(Officer $officer, string $reason, Request $request): array
+    public function requestIdPhoto(Officer $officer, string $reason, ?string $proposedPhotoUrl, Request $request): array
     {
         $existing = $this->pendingRequest($officer, 'id_photo');
 
@@ -390,6 +499,7 @@ class EmfFieldAccountService
             'payload' => [
                 'reason' => $reason,
                 'currentPhotoUrl' => $officer->photo_url,
+                'proposedPhotoUrl' => $proposedPhotoUrl,
                 'requestedFrom' => 'field_app',
             ],
         ], $request);
@@ -479,8 +589,12 @@ class EmfFieldAccountService
             $this->auth->revokeDeviceKeys($officer);
         }
 
-        if ($officer && $model->request_type === 'id_photo' && ! empty($payload['photoUrl'])) {
-            $officer->forceFill(['photo_url' => (string) $payload['photoUrl']])->save();
+        if ($officer && $model->request_type === 'id_photo') {
+            $photoUrl = $payload['photoUrl'] ?? ($model->payload['proposedPhotoUrl'] ?? null);
+
+            if (! empty($photoUrl)) {
+                $officer->forceFill(['photo_url' => (string) $photoUrl])->save();
+            }
         }
 
         $this->audit->record($actor, 'officer.request_approved', 'officer_request', $model->id, 'Approved '.$model->request_type.' request', 'done', ['officerId' => $model->officer_id], $request);

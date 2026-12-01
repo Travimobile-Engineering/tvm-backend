@@ -14,7 +14,7 @@ class EmfFieldPresenter
     /**
      * @return array<string, mixed>
      */
-    public function manifest(Manifest $manifest, bool $includeTracking = false): array
+    public function manifest(Manifest $manifest, bool $includeTracking = false, bool $includePassengers = false): array
     {
         $manifest->loadMissing(['dutyPoint', 'passengers', 'trackingEvents']);
 
@@ -91,7 +91,85 @@ class EmfFieldPresenter
             ];
         }
 
+        if ($includePassengers) {
+            $data['passengers'] = $manifest->passengers->sortBy(fn (ManifestPassenger $passenger): int => (int) ($passenger->seat ?? 0))
+                ->values()->map(fn (ManifestPassenger $passenger): array => $this->passenger($passenger))->all();
+        }
+
         return $data;
+    }
+
+    /**
+     * Stable passenger row for manifest-result and passenger-detail screens.
+     *
+     * @return array<string, mixed>
+     */
+    public function passenger(ManifestPassenger $passenger): array
+    {
+        $record = $passenger->nin_record ?? [];
+        $status = match (true) {
+            in_array($passenger->verdict, ['flagged', 'mismatch', 'unverified'], true) => $passenger->verdict,
+            $passenger->checked_at !== null => 'verified',
+            default => 'pending',
+        };
+        $actions = match ($status) {
+            'flagged', 'mismatch', 'unverified' => ['resolve', 'escalate', 'reveal'],
+            'verified' => ['reveal'],
+            default => ['confirm', 'flag', 'escalate', 'reveal'],
+        };
+
+        return [
+            'passengerId' => $passenger->id,
+            'seat' => $passenger->seat,
+            'room' => $passenger->room ?? $passenger->seat,
+            'fullName' => $passenger->full_name,
+            'initials' => $this->initials($passenger->full_name),
+            'photoUrl' => $passenger->photo_url,
+            'age' => $passenger->dob?->age,
+            'sex' => $passenger->sex,
+            'verdict' => $passenger->verdict,
+            'status' => $status,
+            'ninMasked' => $this->mask($passenger->nin),
+            'phoneMasked' => $this->mask($passenger->phone),
+            'checkedAt' => $passenger->checked_at?->toIso8601String(),
+            'checkInAt' => $passenger->check_in_at?->toIso8601String(),
+            'checkOutAt' => $passenger->check_out_at?->toIso8601String(),
+            'actions' => $actions,
+            'identity' => [
+                'manifestRecord' => [
+                    'name' => $passenger->full_name,
+                    'dob' => $passenger->dob?->format('Y-m-d'),
+                    'sex' => $passenger->sex,
+                    'phone' => $passenger->phone,
+                    'photoUrl' => $passenger->photo_url,
+                    'room' => $passenger->room ?? $passenger->seat,
+                ],
+                'ninRecord' => [
+                    'name' => $record['name'] ?? $passenger->full_name,
+                    'dob' => $record['dob'] ?? $passenger->dob?->format('Y-m-d'),
+                    'sex' => $record['sex'] ?? $passenger->sex,
+                    'phone' => $record['phone'] ?? $passenger->phone,
+                    'photoUrl' => $record['photoUrl'] ?? $passenger->photo_url,
+                ],
+                'matches' => [
+                    'name' => $this->namesMatch($passenger),
+                    'dob' => ($record['dob'] ?? $passenger->dob?->format('Y-m-d')) === $passenger->dob?->format('Y-m-d'),
+                    'sex' => ($record['sex'] ?? $passenger->sex) === $passenger->sex,
+                    'phone' => ($record['phone'] ?? $passenger->phone) === $passenger->phone,
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public function passengers(Manifest $manifest): array
+    {
+        $manifest->loadMissing('passengers');
+
+        return $manifest->passengers->sortBy(fn (ManifestPassenger $passenger): int => (int) ($passenger->seat ?? 0))
+            ->values()->map(fn (ManifestPassenger $passenger): array => $this->passenger($passenger))->all();
     }
 
     /**
