@@ -3,7 +3,6 @@
 namespace Tests\Feature\Npis;
 
 use App\Contracts\NpisCloudStorage;
-use App\Jobs\Npis\GenerateExportJob;
 use App\Models\Npis\ExportJob;
 use App\Models\Npis\Notification;
 use App\Models\Npis\Registration;
@@ -402,12 +401,12 @@ class NpisApiTest extends TestCase
                 'fields' => ['summitTagNumber', 'fullName', 'organization'],
                 'format' => 'csv',
             ])
-            ->assertStatus(202)
-            ->assertJsonPath('data.rowCount', 1);
+            ->assertOk()
+            ->assertJsonPath('data.status', 'ready')
+            ->assertJsonPath('data.rowCount', 1)
+            ->assertJsonPath('data.downloadUrl', fn ($value): bool => is_string($value));
 
         $exportId = $export->json('data.exportId');
-        $job = new GenerateExportJob($exportId);
-        app()->call($job->handle(...));
 
         $this->withToken($adminToken)->getJson("/api/v1/admin/exports/{$exportId}")
             ->assertOk()
