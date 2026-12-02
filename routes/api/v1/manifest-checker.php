@@ -15,6 +15,7 @@ use App\Http\Controllers\Api\V1\ManifestChecker\ManifestController;
 use App\Http\Controllers\Api\V1\ManifestChecker\MetaController;
 use App\Http\Controllers\Api\V1\ManifestChecker\NotificationController;
 use App\Http\Controllers\Api\V1\ManifestChecker\OfficerController;
+use App\Http\Controllers\Api\V1\ManifestChecker\RoleController;
 use App\Http\Controllers\Api\V1\ManifestChecker\WatchlistController;
 use App\Http\Middleware\Npis\NpisRequestId;
 use Illuminate\Support\Facades\Route;
@@ -137,11 +138,26 @@ Route::prefix('v1/manifest-checker')->middleware([NpisRequestId::class, 'throttl
         */
         Route::get('officers', [OfficerController::class, 'index'])->middleware('emf.can:officers:read');
         Route::post('officers', [OfficerController::class, 'store'])->middleware('emf.can:officers:manage');
+        Route::get('officers/{officer}', [OfficerController::class, 'show'])->middleware('emf.can:officers:read');
         Route::get('officers/{officer}/performance', [OfficerController::class, 'performance'])->middleware('emf.can:officers:read');
+        Route::get('officers/{officer}/access', [OfficerController::class, 'access'])->middleware('emf.can:officers:read');
+        Route::get('officers/{officer}/activity', [OfficerController::class, 'activity'])->middleware('emf.can:officers:read');
+        Route::get('officers/{officer}/account', [OfficerController::class, 'account'])->middleware('emf.can:officers:read');
+        Route::get('officers/{officer}/sessions', [OfficerController::class, 'sessions'])->middleware('emf.can:officers:read');
+        Route::delete('officers/{officer}/sessions/{session}', [OfficerController::class, 'revokeSession'])->middleware('emf.can:officers:manage');
+        Route::get('officers/{officer}/devices', [OfficerController::class, 'officerDevices'])->middleware('emf.can:officers:read');
+        Route::post('officers/{officer}/devices/{device}/sign-out', [OfficerController::class, 'revokeDevice'])->middleware('emf.can:officers:manage');
         Route::post('officers/{officer}/invite', [OfficerController::class, 'resendInvite'])->middleware('emf.can:officers:manage');
         Route::post('officers/{officer}/reset-password', [OfficerController::class, 'resetPassword'])->middleware('emf.can:officers:manage');
         Route::post('officers/{officer}/suspend', [OfficerController::class, 'suspend'])->middleware('emf.can:officers:manage');
         Route::post('officers/{officer}/reactivate', [OfficerController::class, 'reactivate'])->middleware('emf.can:officers:manage');
+
+        Route::get('roles', [RoleController::class, 'index'])->middleware('emf.can:officers:read');
+        Route::get('roles/catalog', [RoleController::class, 'catalog'])->middleware('emf.can:officers:read');
+        Route::get('roles/{role}', [RoleController::class, 'show'])->middleware('emf.can:officers:read');
+        Route::post('roles', [RoleController::class, 'store'])->middleware('emf.can:officers:manage');
+        Route::put('roles/{role}', [RoleController::class, 'update'])->middleware('emf.can:officers:manage');
+        Route::delete('roles/{role}', [RoleController::class, 'destroy'])->middleware('emf.can:officers:manage');
 
         Route::get('account-requests', [AccountRequestController::class, 'index'])->middleware('emf.can:officers:read');
         Route::get('account-requests/{officerRequest}', [AccountRequestController::class, 'show'])->middleware('emf.can:officers:read');

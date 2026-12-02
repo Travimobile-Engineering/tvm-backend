@@ -551,12 +551,16 @@ class EmfAccessService
 
         return [
             'officerId' => $officer->id,
+            'photoUrl' => $officer->photo_url,
             'serviceNumber' => $officer->service_number,
             'rank' => $officer->rank,
             'fullName' => $officer->full_name,
             'unit' => $officer->unit,
             'role' => $officer->role,
+            'roleLabel' => $officer->roleLabel(),
             'status' => $officer->status,
+            'email' => $officer->email,
+            'phone' => $officer->phone,
             'dutyPoint' => $officer->dutyPoint ? ['dutyPointId' => $officer->dutyPoint->id, 'name' => $officer->dutyPoint->name] : null,
             'lgaName' => $officer->lga?->name,
             'grant' => $activeGrant ? ['grantNumber' => $activeGrant->grant_number, 'status' => $activeGrant->status] : null,

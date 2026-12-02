@@ -2,8 +2,6 @@
 
 namespace App\Http\Requests\Emf;
 
-use Illuminate\Validation\Rule;
-
 class CreateOfficerRequest extends EmfRequest
 {
     /**
@@ -21,7 +19,7 @@ class CreateOfficerRequest extends EmfRequest
             'stateCode' => ['required', 'string', 'exists:emf_states,code'],
             'lgaId' => ['nullable', 'string', 'exists:emf_lgas,id'],
             'dutyPointId' => ['nullable', 'string', 'exists:emf_duty_points,id'],
-            'role' => ['required', 'string', Rule::in(array_keys((array) config('emf.roles', [])))],
+            'role' => ['required', 'string', 'max:64'],
             'language' => ['sometimes', 'in:en,ha,ig,yo'],
             'nin' => ['nullable', 'digits:11'],
             'division' => ['nullable', 'string', 'max:160'],
