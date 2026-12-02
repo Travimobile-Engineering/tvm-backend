@@ -362,6 +362,14 @@ class EmfFieldWorkflowTest extends EmfApiTestCase
         $this->assertContains('vehicle_evaded_stop', $keys);
         $this->assertContains('security_threat_distress', $keys);
 
+        $escalationKeys = array_column($meta['escalationTypes'], 'key');
+        $this->assertContains('watchlist_hit', $escalationKeys);
+        $this->assertContains('suspected_impersonation', $escalationKeys);
+        $this->assertContains('trafficking', $escalationKeys);
+        $this->assertContains('refusal', $escalationKeys);
+        $this->assertContains('kidnapping', $escalationKeys);
+        $this->assertContains('contraband', $escalationKeys);
+
         $hotel = $this->makeManifest('mf_hotel_001', 'MNF-300326-002', [
             ['name' => 'Chiamaka Okafor', 'seat' => '214'],
         ], 'arrived', [

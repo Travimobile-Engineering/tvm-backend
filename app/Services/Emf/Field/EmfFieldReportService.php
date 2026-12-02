@@ -385,6 +385,7 @@ class EmfFieldReportService
             ],
             'flagReasons' => $this->keyedOptions((array) config('emf.field.flag_reasons', [])),
             'escalationCategories' => $this->keyedOptions((array) config('emf.field.escalation_categories', [])),
+            'escalationTypes' => $this->keyedOptions((array) config('emf.field.escalation_categories', [])),
             'escalationActions' => $this->keyedOptions((array) config('emf.field.escalation_actions', [])),
             'reportFields' => [
                 'required' => ['category', 'severity', 'occurredAt', 'note', 'checkpoint'],
