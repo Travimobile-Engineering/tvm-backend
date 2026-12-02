@@ -86,7 +86,7 @@ class EmfFieldCheckService
                 FieldManifestEvent::create([
                     'manifest_id' => $manifest->id,
                     'event_type' => 'check_started',
-                    'location' => $manifest->dutyPoint?->name ?? $officer->dutyPoint?->name ?? 'Checkpoint',
+                    'location' => data_get($manifest, 'dutyPoint.name') ?? data_get($officer, 'dutyPoint.name') ?? 'Checkpoint',
                     'logged_at' => now(),
                     'source' => 'manual',
                     'note' => 'Field manifest check started.',
@@ -387,7 +387,7 @@ class EmfFieldCheckService
             'id' => 'al_'.Str::lower((string) Str::ulid()),
             'alert_number' => $this->alertNumber(),
             'type' => 'critical',
-            'title' => 'Vehicle priority alert — '.($this->manifestVehicle($manifest) ?? $this->manifestLabel($manifest) ?? 'vehicle'),
+            'title' => 'Vehicle priority alert — '.($this->manifestVehicle($manifest) ?? $this->manifestLabel($manifest)),
             'summary' => $payload['note'] ?? 'Vehicle-wide priority alert from the field app.',
             'subject_type' => 'vehicle',
             'subject_id' => $subjectId,
@@ -436,7 +436,7 @@ class EmfFieldCheckService
             FieldManifestEvent::create([
                 'manifest_id' => $manifest->id,
                 'event_type' => 'vehicle_priority_alert',
-                'location' => $manifest->dutyPoint?->name ?? $officer->dutyPoint?->name ?? 'Checkpoint',
+                'location' => data_get($manifest, 'dutyPoint.name') ?? data_get($officer, 'dutyPoint.name') ?? 'Checkpoint',
                 'logged_at' => now(),
                 'source' => 'manual',
                 'note' => 'Vehicle-wide priority alert '.$reference,
@@ -579,7 +579,7 @@ class EmfFieldCheckService
             FieldManifestEvent::create([
                 'manifest_id' => $manifest->id,
                 'event_type' => 'vehicle_cleared',
-                'location' => $check->dutyPoint?->name ?? 'Checkpoint',
+                'location' => data_get($check, 'dutyPoint.name') ?? 'Checkpoint',
                 'logged_at' => now(),
                 'source' => 'manual',
                 'note' => 'Vehicle cleared with reference '.$reference,
@@ -840,7 +840,7 @@ class EmfFieldCheckService
         if ($manifest instanceof RoadManifest) {
             $manifest->loadMissing('trip');
 
-            return (string) ($manifest->trip?->uuid ?? 'road manifest');
+            return (string) (data_get($manifest, 'trip.uuid') ?? 'road manifest');
         }
 
         return 'manifest';
@@ -902,8 +902,9 @@ class EmfFieldCheckService
         if ($manifest instanceof RoadManifest) {
             $manifest->loadMissing('trip.vehicle');
             $vehicle = $manifest->trip?->vehicle;
+            $value = data_get($vehicle, 'name') ?? data_get($vehicle, 'type');
 
-            return $vehicle?->name ?? $vehicle?->type;
+            return is_string($value) ? $value : null;
         }
 
         return null;
@@ -911,9 +912,11 @@ class EmfFieldCheckService
 
     private function manifestLocation(EmfManifest|RoadManifest|null $manifest, Officer $officer): string
     {
-        return ($manifest instanceof EmfManifest ? $manifest->dutyPoint?->name : null)
-            ?? $officer->dutyPoint?->name
+        $location = ($manifest instanceof EmfManifest ? $manifest->dutyPoint?->name : null)
+            ?? data_get($officer, 'dutyPoint.name')
             ?? 'Checkpoint';
+
+        return (string) $location;
     }
 
     private function reference(string $prefix): string

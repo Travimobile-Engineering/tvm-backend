@@ -209,14 +209,14 @@ class EmfFieldAlertService
         if ($manifest instanceof RoadManifest) {
             $manifest->loadMissing(['trip.vehicle', 'trip.transitCompany', 'trip.departureRegion', 'trip.destinationRegion']);
             $trip = $manifest->trip;
-            $origin = $trip?->from ?? $trip?->departureRegion?->name;
-            $destination = $trip?->to ?? $trip?->destinationRegion?->name;
+            $origin = data_get($trip, 'from') ?? data_get($trip, 'departureRegion.name');
+            $destination = data_get($trip, 'to') ?? data_get($trip, 'destinationRegion.name');
 
             return [
                 'manifestId' => 'road_'.$manifest->id,
                 'manifestNumber' => $trip?->uuid,
                 'vehicleRegistration' => $trip?->vehicle?->plate_no,
-                'operator' => $trip?->transitCompany?->name ?? $trip?->vehicle?->name,
+                'operator' => data_get($trip, 'transitCompany.name') ?? data_get($trip, 'vehicle.name'),
                 'mode' => 'road',
                 'route' => trim(($origin ?? '').' → '.($destination ?? ''), ' →') ?: null,
             ];
