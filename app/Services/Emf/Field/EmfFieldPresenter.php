@@ -5,8 +5,10 @@ namespace App\Services\Emf\Field;
 use App\Models\Emf\FieldCheck;
 use App\Models\Emf\FieldCheckSeat;
 use App\Models\Emf\FieldManifestEvent;
-use App\Models\Emf\Manifest;
+use App\Models\Emf\Manifest as EmfManifest;
 use App\Models\Emf\ManifestPassenger;
+use App\Models\Manifest as RoadManifest;
+use App\Models\TripBookingPassenger;
 use Illuminate\Support\Str;
 
 class EmfFieldPresenter
@@ -14,8 +16,12 @@ class EmfFieldPresenter
     /**
      * @return array<string, mixed>
      */
-    public function manifest(Manifest $manifest, bool $includeTracking = false, bool $includePassengers = false): array
+    public function manifest(EmfManifest|RoadManifest $manifest, bool $includeTracking = false, bool $includePassengers = false): array
     {
+        if ($manifest instanceof RoadManifest) {
+            return $this->roadManifest($manifest, $includeTracking, $includePassengers);
+        }
+
         $manifest->loadMissing(['dutyPoint', 'passengers', 'trackingEvents']);
 
         $passengers = $manifest->passengers;
@@ -164,8 +170,12 @@ class EmfFieldPresenter
     /**
      * @return list<array<string, mixed>>
      */
-    public function passengers(Manifest $manifest): array
+    public function passengers(EmfManifest|RoadManifest $manifest): array
     {
+        if ($manifest instanceof RoadManifest) {
+            return $this->roadPassengers($manifest);
+        }
+
         $manifest->loadMissing('passengers');
 
         return $manifest->passengers->sortBy(fn (ManifestPassenger $passenger): int => (int) ($passenger->seat ?? 0))
@@ -454,6 +464,133 @@ class EmfFieldPresenter
             'percent' => $counts['listed'] > 0 ? (int) round(($done / $counts['listed']) * 100) : 0,
             'readyToClear' => $counts['listed'] > 0 && $remaining === 0 && $blocked === 0,
         ];
+    }
+
+    /**
+     * Present a real transport manifest from the `manifests` table.
+     *
+     * @return array<string, mixed>
+     */
+    private function roadManifest(RoadManifest $manifest, bool $includeTracking, bool $includePassengers): array
+    {
+        $trip = $manifest->trip;
+        $vehicle = $trip?->vehicle;
+        $passengers = $this->roadPassengers($manifest);
+
+        $data = [
+            'manifestId' => 'road_'.$manifest->id,
+            'manifestNumber' => $trip?->uuid,
+            'mode' => 'road',
+            'operator' => $trip?->transitCompany?->name ?? $vehicle?->name,
+            'vehicleRegistration' => $vehicle?->plate_no,
+            'vehicleType' => $vehicle?->name ?? $vehicle?->type,
+            'propertyType' => null,
+            'driverName' => $this->driverName($vehicle?->user),
+            'route' => [
+                'origin' => $trip?->from ?? $trip?->departureRegion?->name,
+                'destination' => $trip?->to ?? $trip?->destinationRegion?->name,
+            ],
+            'property' => null,
+            'seats' => $vehicle?->capacity,
+            'passengerCount' => count($passengers),
+            'checkedCount' => 0,
+            'verdict' => 'unverified',
+            'arrivalStatus' => 'arrived',
+            'arrivalStatusLabel' => 'At checkpoint',
+            'departedAt' => null,
+            'expectedArrivalAt' => null,
+            'checkedAt' => null,
+            'clearanceReference' => null,
+            'dutyPoint' => null,
+            'counts' => [
+                'listed' => count($passengers),
+                'clearedAtBooking' => 0,
+                'flaggedAtBooking' => 0,
+            ],
+        ];
+
+        if ($includeTracking) {
+            $data['tracking'] = ['lastEvent' => null, 'events' => []];
+        }
+
+        if ($includePassengers) {
+            $data['passengers'] = $passengers;
+        }
+
+        return $data;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function roadPassengers(RoadManifest $manifest): array
+    {
+        $passengers = $manifest->trip?->tripBookings?->flatMap(
+            fn ($booking) => $booking->tripBookingPassengers
+        ) ?? collect();
+
+        return $passengers->values()
+            ->map(fn (TripBookingPassenger $passenger): array => $this->roadPassenger($passenger))
+            ->all();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function roadPassenger(TripBookingPassenger $passenger): array
+    {
+        $name = (string) $passenger->name;
+        $sex = $passenger->gender;
+        $phone = $passenger->phone_number;
+
+        return [
+            'passengerId' => 'pax_road_'.$passenger->id,
+            'seat' => $passenger->selected_seat,
+            'room' => null,
+            'fullName' => $name,
+            'initials' => $this->initials($name),
+            'photoUrl' => null,
+            'age' => null,
+            'sex' => $sex,
+            'verdict' => 'unverified',
+            'status' => 'pending',
+            'ninMasked' => null,
+            'phoneMasked' => $this->mask($phone),
+            'checkedAt' => null,
+            'checkInAt' => null,
+            'checkOutAt' => null,
+            'actions' => ['confirm', 'flag', 'escalate', 'reveal'],
+            'identity' => [
+                'manifestRecord' => [
+                    'name' => $name,
+                    'dob' => null,
+                    'sex' => $sex,
+                    'phone' => $phone,
+                    'photoUrl' => null,
+                    'room' => null,
+                ],
+                'ninRecord' => [
+                    'name' => $name,
+                    'dob' => null,
+                    'sex' => $sex,
+                    'phone' => $phone,
+                    'photoUrl' => null,
+                ],
+                'matches' => [
+                    'name' => true,
+                    'dob' => true,
+                    'sex' => true,
+                    'phone' => true,
+                ],
+            ],
+        ];
+    }
+
+    private function driverName(mixed $driver): ?string
+    {
+        $name = trim(($driver?->first_name ?? '').' '.($driver?->last_name ?? ''));
+
+        return $name === '' ? null : $name;
     }
 
     /**

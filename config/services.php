@@ -77,4 +77,9 @@ return [
     'firebase' => [
         'credentials' => env('FIREBASE_CREDENTIALS'),
     ],
+
+    'hotel_management' => [
+        'url' => env('HOTEL_MANAGEMENT_URL'),
+        'timeout' => (int) env('HOTEL_MANAGEMENT_TIMEOUT', 5),
+    ],
 ];

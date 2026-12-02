@@ -15,6 +15,8 @@ class EmfFieldApiTest extends EmfApiTestCase
             ['name' => 'Ngozi Eze', 'seat' => '02'],
         ], 'in_transit');
 
+        $roadManifestCode = $this->makeRoadManifest('AKW 412 UY');
+
         $this->getJson('/api/v1/manifest-checker/field/home')
             ->assertOk()
             ->assertJsonPath('data.officer.serviceNumber', 'NPF-1001')
@@ -22,12 +24,14 @@ class EmfFieldApiTest extends EmfApiTestCase
             ->assertJsonCount(1, 'data.upcomingManifests')
             ->assertJsonStructure(['data' => ['quickActions', 'alerts', 'recentlyChecked']]);
 
-        $this->getJson('/api/v1/manifest-checker/field/search?q=AKW 412 UY')
+        $this->getJson('/api/v1/manifest-checker/field/search?q=AKW 412 UY&type=transport')
             ->assertOk()
             ->assertJsonPath('data.found', true)
-            ->assertJsonPath('data.manifest.manifestNumber', $manifest->manifest_number);
+            ->assertJsonPath('data.manifest.mode', 'road')
+            ->assertJsonPath('data.manifest.vehicleRegistration', 'AKW 412 UY')
+            ->assertJsonPath('data.manifest.manifestNumber', $roadManifestCode);
 
-        $this->getJson('/api/v1/manifest-checker/field/search?q=RIV 221 KD')
+        $this->getJson('/api/v1/manifest-checker/field/search?q=RIV 221 KD&type=transport')
             ->assertOk()
             ->assertJsonPath('data.found', false)
             ->assertJsonPath('data.message', 'No NTEM manifest matches this plate today. No commercial bus carrying passengers without one is an offence.');
@@ -44,6 +48,47 @@ class EmfFieldApiTest extends EmfApiTestCase
         $this->getJson('/api/v1/manifest-checker/field/manifests/recent')
             ->assertOk()
             ->assertJsonCount(1, 'data');
+    }
+
+    public function test_field_search_requires_type_and_transport_searches_by_plate(): void
+    {
+        $roadManifestCode = $this->makeRoadManifest('KJA 555 XX');
+
+        $this->getJson('/api/v1/manifest-checker/field/search?q=KJA 555 XX')
+            ->assertStatus(422);
+
+        $this->getJson('/api/v1/manifest-checker/field/search?q=KJA 555 XX&type=hotel')
+            ->assertOk()
+            ->assertJsonPath('data.found', false);
+
+        $search = $this->getJson('/api/v1/manifest-checker/field/search?q=KJA 555 XX&type=transport')
+            ->assertOk()
+            ->assertJsonPath('data.found', true)
+            ->assertJsonPath('data.manifest.manifestNumber', $roadManifestCode)
+            ->assertJsonPath('data.manifest.vehicleRegistration', 'KJA 555 XX')
+            ->json('data');
+
+        $manifestId = $search['manifest']['manifestId'];
+
+        $this->getJson('/api/v1/manifest-checker/field/manifests/'.$manifestId)
+            ->assertOk()
+            ->assertJsonPath('data.manifestNumber', $roadManifestCode)
+            ->assertJsonPath('data.vehicleRegistration', 'KJA 555 XX')
+            ->assertJsonPath('data.mode', 'road');
+
+        $this->getJson('/api/v1/manifest-checker/field/manifests/'.$manifestId.'/passengers')
+            ->assertOk()
+            ->assertJsonPath('data.manifest.vehicleRegistration', 'KJA 555 XX')
+            ->assertJsonPath('data.counts.all', 0);
+
+        $this->postJson('/api/v1/manifest-checker/field/reports', [
+            'category' => 'suspicious_person',
+            'severity' => 'medium',
+            'note' => 'Report filed against a transport manifest.',
+            'manifestId' => $manifestId,
+        ])->assertCreated()
+            ->assertJsonPath('data.vehicle', 'KJA 555 XX')
+            ->assertJsonPath('data.scope', 'incident');
     }
 
     public function test_field_check_confirm_flag_resolve_and_clear_vehicle(): void

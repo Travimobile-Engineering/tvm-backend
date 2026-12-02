@@ -9,6 +9,7 @@ use App\Models\Emf\Notification;
 use App\Models\Emf\WatchlistEntry;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Http;
 
 class EmfApiTest extends EmfApiTestCase
 {
@@ -49,6 +50,31 @@ class EmfApiTest extends EmfApiTestCase
         $this->getJson('/api/v1/manifest-checker/dashboard/search?q='.$manifest['manifestNumber'])
             ->assertOk()
             ->assertJsonPath('data.manifests.0.title', $manifest['manifestNumber']);
+    }
+
+    public function test_dashboard_search_includes_hotel_manifests(): void
+    {
+        config()->set('services.hotel_management.url', 'http://hotel-management.test/api');
+
+        Http::fake([
+            'hotel-management.test/api/hotel/internal/manifests/search*' => Http::response([
+                'status' => true,
+                'data' => [
+                    'manifest' => [
+                        'id' => 77,
+                        'manifestNumber' => 'MNF-301126-009',
+                        'hotelName' => 'Presidential Hotel',
+                        'hotelAddress' => '14 Aba Road',
+                    ],
+                    'guests' => [],
+                ],
+            ]),
+        ]);
+
+        $this->getJson('/api/v1/manifest-checker/dashboard/search?q=MNF-301126-009')
+            ->assertOk()
+            ->assertJsonPath('data.manifests.0.title', 'MNF-301126-009')
+            ->assertJsonPath('data.manifests.0.id', 'htl_77');
     }
 
     public function test_role_permissions_are_enforced(): void

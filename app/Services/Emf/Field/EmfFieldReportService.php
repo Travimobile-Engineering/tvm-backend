@@ -10,6 +10,7 @@ use App\Models\Emf\IncidentAttachment;
 use App\Models\Emf\IncidentEvent;
 use App\Models\Emf\Manifest;
 use App\Models\Emf\Officer;
+use App\Models\Manifest as RoadManifest;
 use App\Services\Emf\EmfAuditService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -20,7 +21,10 @@ use Illuminate\Support\Str;
 
 class EmfFieldReportService
 {
-    public function __construct(private readonly EmfAuditService $audit) {}
+    public function __construct(
+        private readonly EmfAuditService $audit,
+        private readonly EmfFieldManifestResolver $manifests,
+    ) {}
 
     /**
      * @param  array<string, mixed>  $filters
@@ -91,7 +95,11 @@ class EmfFieldReportService
                 }
             }
 
-            $manifest = isset($payload['manifestId']) ? Manifest::query()->find($payload['manifestId']) : null;
+            $resolved = isset($payload['manifestId']) ? $this->manifests->resolve((string) $payload['manifestId']) : null;
+            $manifest = $resolved instanceof Manifest ? $resolved : null;
+            $roadManifest = $resolved instanceof RoadManifest ? $resolved : null;
+            $vehicle = $roadManifest?->trip?->vehicle;
+            $hasManifest = $manifest !== null || $roadManifest !== null;
             $category = (string) ($payload['category'] ?? $payload['type'] ?? 'other');
             $severity = (string) ($payload['severity'] ?? 'medium');
             $offline = (bool) ($payload['saveOffline'] ?? false);
@@ -101,6 +109,12 @@ class EmfFieldReportService
                 || in_array($category, ['overloading_unmanifested', 'vehicle_evaded_stop', 'security_threat_distress'], true);
             $reportState = $offline ? 'queued' : ($vehicleLevel ? 'escalated' : 'open');
             $checkpoint = $payload['checkpoint'] ?? $payload['place'] ?? $payload['location'] ?? $officer->dutyPoint->name ?? 'Checkpoint';
+            $route = match (true) {
+                $manifest !== null => $manifest->route_origin.' → '.$manifest->route_destination,
+                $roadManifest !== null => trim(($roadManifest->trip?->from ?? $roadManifest->trip?->departureRegion?->name ?? '')
+                    .' → '.($roadManifest->trip?->to ?? $roadManifest->trip?->destinationRegion?->name ?? ''), ' →'),
+                default => null,
+            };
 
             $incident = Incident::create([
                 'id' => 'inc_'.Str::lower((string) Str::ulid()),
@@ -126,7 +140,7 @@ class EmfFieldReportService
                 'occurred_at' => isset($payload['occurredAt']) ? Carbon::parse($payload['occurredAt']) : now(),
                 'gps_latitude' => $payload['gpsLatitude'] ?? null,
                 'gps_longitude' => $payload['gpsLongitude'] ?? null,
-                'linked_vehicle' => $payload['linkedVehicle'] ?? $manifest?->vehicle_registration,
+                'linked_vehicle' => $payload['linkedVehicle'] ?? $manifest?->vehicle_registration ?? $vehicle?->plate_no,
                 'client_report_id' => $payload['clientReportId'] ?? null,
                 'signed_at' => $offline ? null : now(),
                 'signed_by' => $offline ? null : $officer->id,
@@ -138,11 +152,15 @@ class EmfFieldReportService
                     'localId' => $payload['localId'] ?? null,
                     'offline' => $offline,
                     'actionTaken' => $payload['actionTaken'] ?? null,
-                    'vehicleType' => $payload['vehicleType'] ?? (data_get($manifest, 'mode') === 'hospitality' ? null : (data_get($manifest, 'vehicle_type') ?? data_get($manifest, 'operator'))),
+                    'vehicleType' => $payload['vehicleType'] ?? match (true) {
+                        $manifest !== null => $manifest->mode === 'hospitality' ? null : ($manifest->vehicle_type ?? $manifest->operator),
+                        $roadManifest !== null => $vehicle?->name ?? $vehicle?->type,
+                        default => null,
+                    },
                     'subjectName' => $payload['subjectName'] ?? null,
                     'checkpoint' => $checkpoint,
-                    'propertyName' => $payload['propertyName'] ?? (data_get($manifest, 'mode') === 'hospitality' ? data_get($manifest, 'operator') : null),
-                    'scope' => $vehicleLevel && $manifest ? 'vehicle' : 'incident',
+                    'propertyName' => $payload['propertyName'] ?? ($manifest?->mode === 'hospitality' ? $manifest->operator : null),
+                    'scope' => $vehicleLevel && $hasManifest ? 'vehicle' : 'incident',
                 ],
             ]);
 
@@ -172,12 +190,12 @@ class EmfFieldReportService
                     'type' => 'critical',
                     'title' => $incident->title,
                     'summary' => $incident->summary,
-                    'subject_type' => $manifest ? 'vehicle' : 'incident',
-                    'subject_id' => data_get($manifest, 'id') ?? $incident->id,
-                    'manifest_id' => data_get($manifest, 'id'),
+                    'subject_type' => $hasManifest ? 'vehicle' : 'incident',
+                    'subject_id' => $manifest?->id ?? ($roadManifest ? 'road_'.$roadManifest->id : $incident->id),
+                    'manifest_id' => $manifest?->id,
                     'confidence' => null,
-                    'mode' => data_get($manifest, 'mode'),
-                    'route' => $manifest ? $manifest->route_origin.' → '.$manifest->route_destination : null,
+                    'mode' => $manifest?->mode ?? ($roadManifest ? 'road' : null),
+                    'route' => $route,
                     'duty_point_id' => $incident->duty_point_id,
                     'state_code' => $incident->state_code,
                     'lga_id' => $incident->lga_id,
@@ -185,11 +203,11 @@ class EmfFieldReportService
                     'sla_seconds' => 120,
                     'detected_at' => now(),
                     'verified_at' => now(),
-                    'match_rule' => $manifest ? 'Field vehicle report' : 'Field incident report',
+                    'match_rule' => $hasManifest ? 'Field vehicle report' : 'Field incident report',
                     'metadata' => [
                         'incidentId' => $incident->id,
                         'source' => 'field_report',
-                        'scope' => $manifest ? 'vehicle' : 'incident',
+                        'scope' => $hasManifest ? 'vehicle' : 'incident',
                         'category' => $category,
                     ],
                 ]);
