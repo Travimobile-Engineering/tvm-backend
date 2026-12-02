@@ -117,13 +117,73 @@ class EmfFieldApiTest extends EmfApiTestCase
             ->assertJsonCount(2, 'data.seats')
             ->json('data');
 
-        $seat = $workspace['seats'][0];
-        $this->assertStringStartsWith('pax_road_', $seat['passengerId']);
+        $checkId = $workspace['checkId'];
+        $seats = collect((array) $workspace['seats']);
+        $first = $seats->firstWhere('seat', '1');
+        $second = $seats->firstWhere('seat', '2');
+        $this->assertStringStartsWith('pax_road_', $first['passengerId']);
 
-        $this->postJson('/api/v1/manifest-checker/field/checks/'.$workspace['checkId'].'/seats/'.$seat['passengerId'].'/confirm')
+        $this->postJson('/api/v1/manifest-checker/field/checks/'.$checkId.'/seats/'.$first['passengerId'].'/confirm')
             ->assertOk()
             ->assertJsonPath('data.seat.status', 'present')
             ->assertJsonPath('data.check.counts.present', 1);
+
+        $this->postJson('/api/v1/manifest-checker/field/checks/'.$checkId.'/seats/'.$second['passengerId'].'/flag', [
+            'reason' => 'photo_mismatch',
+            'note' => 'Photo does not match the manifest record.',
+        ])->assertOk()
+            ->assertJsonPath('data.seat.status', 'flagged');
+
+        $this->postJson('/api/v1/manifest-checker/field/checks/'.$checkId.'/seats/'.$second['passengerId'].'/resolve', [
+            'note' => 'Identity verified against the booking.',
+        ])->assertOk()
+            ->assertJsonPath('data.seat.status', 'cleared_with_note');
+
+        $this->getJson('/api/v1/manifest-checker/field/checks/'.$checkId.'/record')
+            ->assertOk()
+            ->assertJsonPath('data.locked', false);
+
+        $this->postJson('/api/v1/manifest-checker/field/checks/'.$checkId.'/clear-vehicle', [
+            'note' => 'All passenger checks completed.',
+        ])->assertOk()
+            ->assertJsonPath('data.record.vehicleCleared', true);
+    }
+
+    public function test_field_check_can_escalate_a_road_manifest_seat(): void
+    {
+        $tripCode = $this->makeRoadManifest('KJA 555 XX');
+        $this->addRoadPassengers($tripCode, [
+            ['name' => 'Sunday Pepple', 'seat' => '4'],
+        ]);
+
+        $manifestId = $this->getJson('/api/v1/manifest-checker/field/search?q=KJA 555 XX&type=transport')
+            ->assertOk()
+            ->assertJsonPath('data.found', true)
+            ->json('data.manifest.manifestId');
+
+        $workspace = $this->postJson('/api/v1/manifest-checker/field/manifests/'.$manifestId.'/checks')
+            ->assertCreated()
+            ->json('data');
+
+        $seat = $workspace['seats'][0];
+
+        $escalated = $this->postJson('/api/v1/manifest-checker/field/checks/'.$workspace['checkId'].'/seats/'.$seat['passengerId'].'/escalate', [
+            'category' => 'suspected_impersonation',
+            'actionTaken' => 'subject_isolated',
+            'note' => 'Passenger could not be verified at the checkpoint.',
+        ])->assertOk()
+            ->assertJsonPath('data.check.status', 'on_hold')
+            ->json('data');
+
+        $this->assertNotEmpty($escalated['escalationReference']);
+        $this->assertNotEmpty($escalated['incidentId']);
+
+        $escalatedSeat = collect((array) $escalated['check']['seats'])->firstWhere('passengerId', $seat['passengerId']);
+        $this->getJson('/api/v1/manifest-checker/field/alerts/'.$escalatedSeat['alertId'])
+            ->assertOk()
+            ->assertJsonPath('data.passenger.fullName', 'Sunday Pepple')
+            ->assertJsonPath('data.passenger.seat', '4')
+            ->assertJsonPath('data.manifest.manifestId', $manifestId);
     }
 
     public function test_field_check_confirm_flag_resolve_and_clear_vehicle(): void

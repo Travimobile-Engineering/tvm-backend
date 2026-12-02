@@ -289,7 +289,7 @@ class EmfFieldPresenter
                     'type' => 'seat_confirmed',
                     'label' => 'Seat '.$seat->seat.' confirmed',
                     'at' => $seat->confirmed_at->toIso8601String(),
-                    'detail' => $seat->passenger?->full_name,
+                    'detail' => $this->seatIdentity($seat)['name'],
                 ];
             }
             if ($seat->flagged_at) {
