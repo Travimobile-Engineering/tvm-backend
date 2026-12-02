@@ -98,8 +98,14 @@ class EmfFieldReportService
             $resolved = isset($payload['manifestId']) ? $this->manifests->resolve((string) $payload['manifestId']) : null;
             $manifest = $resolved instanceof Manifest ? $resolved : null;
             $roadManifest = $resolved instanceof RoadManifest ? $resolved : null;
-            $vehicle = $roadManifest?->trip?->vehicle;
+            $vehicle = $roadManifest?->trip->vehicle;
             $hasManifest = $manifest !== null || $roadManifest !== null;
+            $manifestId = $manifest?->id;
+            $manifestMode = $manifest?->mode;
+            $vehicleRegistration = $manifest?->vehicle_registration;
+            $vehicleName = $vehicle?->name;
+            $vehicleTypeName = $vehicle?->type;
+            $vehiclePlate = $vehicle?->plate_no;
             $category = (string) ($payload['category'] ?? $payload['type'] ?? 'other');
             $severity = (string) ($payload['severity'] ?? 'medium');
             $offline = (bool) ($payload['saveOffline'] ?? false);
@@ -111,8 +117,8 @@ class EmfFieldReportService
             $checkpoint = $payload['checkpoint'] ?? $payload['place'] ?? $payload['location'] ?? $officer->dutyPoint->name ?? 'Checkpoint';
             $route = match (true) {
                 $manifest !== null => $manifest->route_origin.' → '.$manifest->route_destination,
-                $roadManifest !== null => trim(($roadManifest->trip?->from ?? $roadManifest->trip?->departureRegion?->name ?? '')
-                    .' → '.($roadManifest->trip?->to ?? $roadManifest->trip?->destinationRegion?->name ?? ''), ' →'),
+                $roadManifest !== null => trim(($roadManifest->trip->from ?? $roadManifest->trip->departureRegion->name ?? '')
+                    .' → '.($roadManifest->trip->to ?? $roadManifest->trip->destinationRegion->name ?? ''), ' →'),
                 default => null,
             };
 
@@ -140,7 +146,7 @@ class EmfFieldReportService
                 'occurred_at' => isset($payload['occurredAt']) ? Carbon::parse($payload['occurredAt']) : now(),
                 'gps_latitude' => $payload['gpsLatitude'] ?? null,
                 'gps_longitude' => $payload['gpsLongitude'] ?? null,
-                'linked_vehicle' => $payload['linkedVehicle'] ?? $manifest?->vehicle_registration ?? $vehicle?->plate_no,
+                'linked_vehicle' => $payload['linkedVehicle'] ?? $vehicleRegistration ?? $vehiclePlate,
                 'client_report_id' => $payload['clientReportId'] ?? null,
                 'signed_at' => $offline ? null : now(),
                 'signed_by' => $offline ? null : $officer->id,
@@ -154,7 +160,7 @@ class EmfFieldReportService
                     'actionTaken' => $payload['actionTaken'] ?? null,
                     'vehicleType' => $payload['vehicleType'] ?? match (true) {
                         $manifest !== null => $manifest->mode === 'hospitality' ? null : ($manifest->vehicle_type ?? $manifest->operator),
-                        $roadManifest !== null => $vehicle?->name ?? $vehicle?->type,
+                        $roadManifest !== null => $vehicleName ?? $vehicleTypeName,
                         default => null,
                     },
                     'subjectName' => $payload['subjectName'] ?? null,
@@ -191,10 +197,10 @@ class EmfFieldReportService
                     'title' => $incident->title,
                     'summary' => $incident->summary,
                     'subject_type' => $hasManifest ? 'vehicle' : 'incident',
-                    'subject_id' => $manifest?->id ?? ($roadManifest ? 'road_'.$roadManifest->id : $incident->id),
-                    'manifest_id' => $manifest?->id,
+                    'subject_id' => $manifestId ?? ($roadManifest ? 'road_'.$roadManifest->id : $incident->id),
+                    'manifest_id' => $manifestId,
                     'confidence' => null,
-                    'mode' => $manifest?->mode ?? ($roadManifest ? 'road' : null),
+                    'mode' => $manifestMode ?? ($roadManifest ? 'road' : null),
                     'route' => $route,
                     'duty_point_id' => $incident->duty_point_id,
                     'state_code' => $incident->state_code,
