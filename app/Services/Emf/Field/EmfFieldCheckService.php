@@ -10,9 +10,12 @@ use App\Models\Emf\FieldCheckSeat;
 use App\Models\Emf\FieldManifestEvent;
 use App\Models\Emf\Incident;
 use App\Models\Emf\IncidentAttachment;
-use App\Models\Emf\Manifest;
+use App\Models\Emf\Manifest as EmfManifest;
 use App\Models\Emf\ManifestPassenger;
 use App\Models\Emf\Officer;
+use App\Models\Manifest as RoadManifest;
+use App\Models\TripBooking;
+use App\Models\TripBookingPassenger;
 use App\Services\Emf\EmfAuditService;
 use App\Services\Emf\EmfIncidentService;
 use Carbon\Carbon;
@@ -28,11 +31,15 @@ class EmfFieldCheckService
         private readonly EmfIncidentService $incidents,
     ) {}
 
-    public function start(Manifest $manifest, Officer $officer, Request $request): FieldCheck
+    public function start(EmfManifest|RoadManifest $manifest, Officer $officer, Request $request): FieldCheck
     {
         return DB::transaction(function () use ($manifest, $officer, $request): FieldCheck {
+            $manifestId = (string) $manifest->id;
+            $manifestType = $manifest::class;
+
             $existing = FieldCheck::query()
-                ->where('manifest_id', $manifest->id)
+                ->where('manifest_id', $manifestId)
+                ->where('manifest_type', $manifestType)
                 ->whereIn('status', ['in_progress', 'ready', 'on_hold'])
                 ->latest('started_at')
                 ->first();
@@ -42,64 +49,55 @@ class EmfFieldCheckService
                     throw NpisApiException::make(409, 'CHECK_IN_PROGRESS', 'Another officer is already checking this manifest.');
                 }
 
-                return $existing->load(['manifest.passengers', 'seats.passenger', 'officer', 'incident']);
+                return $existing->load(['manifest', 'officer', 'seats.passenger', 'incident']);
             }
+
+            $rows = $this->passengerRows($manifest);
 
             $check = FieldCheck::create([
                 'id' => 'fchk_'.Str::lower((string) Str::ulid()),
                 'check_reference' => $this->reference('CHK'),
-                'manifest_id' => $manifest->id,
+                'manifest_id' => $manifestId,
+                'manifest_type' => $manifestType,
                 'officer_id' => $officer->id,
-                'duty_point_id' => $manifest->duty_point_id ?? $officer->duty_point_id,
+                'duty_point_id' => ($manifest instanceof EmfManifest ? $manifest->duty_point_id : null) ?? $officer->duty_point_id,
                 'status' => 'in_progress',
                 'started_at' => now(),
-                'listed_count' => $manifest->passenger_count ?: $manifest->passengers()->count(),
+                'listed_count' => count($rows),
                 'metadata' => ['source' => 'field_app'],
             ]);
 
-            foreach ($manifest->passengers as $passenger) {
-                $status = match ($passenger->verdict) {
-                    'flagged' => 'flagged',
-                    'mismatch' => 'mismatch',
-                    'unverified' => 'unverified',
-                    default => 'pending',
-                };
-
+            foreach ($rows as $row) {
                 FieldCheckSeat::create([
                     'id' => 'fseat_'.Str::lower((string) Str::ulid()),
                     'field_check_id' => $check->id,
-                    'manifest_passenger_id' => $passenger->id,
-                    'seat' => $passenger->seat,
-                    'status' => $status,
-                    'reason' => $status !== 'pending' ? 'flagged_at_booking' : null,
-                    'identity_snapshot' => [
-                        'name' => $passenger->full_name,
-                        'nin' => $passenger->nin,
-                        'dob' => $passenger->dob?->format('Y-m-d'),
-                        'sex' => $passenger->sex,
-                        'phone' => $passenger->phone,
-                        'photoUrl' => $passenger->photo_url,
-                        'confidence' => $passenger->identity_confidence,
-                    ],
+                    'manifest_passenger_id' => $row['id'],
+                    'passenger_type' => $row['type'],
+                    'seat' => $row['seat'],
+                    'status' => $row['status'],
+                    'reason' => $row['reason'],
+                    'identity_snapshot' => $row['identity'],
                 ]);
             }
 
-            $manifest->forceFill(['arrival_status' => 'arrived'])->save();
+            if ($manifest instanceof EmfManifest) {
+                $manifest->forceFill(['arrival_status' => 'arrived'])->save();
 
-            FieldManifestEvent::create([
-                'manifest_id' => $manifest->id,
-                'event_type' => 'check_started',
-                'location' => $manifest->dutyPoint->name ?? $officer->dutyPoint->name ?? 'Checkpoint',
-                'logged_at' => now(),
-                'source' => 'manual',
-                'note' => 'Field manifest check started.',
-                'actor_id' => $officer->id,
-            ]);
+                FieldManifestEvent::create([
+                    'manifest_id' => $manifest->id,
+                    'event_type' => 'check_started',
+                    'location' => $manifest->dutyPoint?->name ?? $officer->dutyPoint?->name ?? 'Checkpoint',
+                    'logged_at' => now(),
+                    'source' => 'manual',
+                    'note' => 'Field manifest check started.',
+                    'actor_id' => $officer->id,
+                ]);
+            }
 
             $this->refreshCounts($check);
-            $this->audit->record($officer, 'field.check_started', 'field_check', $check->id, 'Started check '.$check->check_reference.' for '.$manifest->manifest_number, 'done', [], $request);
+            $this->audit->record($officer, 'field.check_started', 'field_check', $check->id, 'Started check '.$check->check_reference.' for '.$this->manifestLabel($manifest), 'done', [], $request);
 
-            return $check->fresh(['manifest.passengers', 'seats.passenger', 'officer', 'incident']);
+            return $check->fresh(['manifest', 'officer', 'incident']);
         });
     }
 
@@ -123,7 +121,7 @@ class EmfFieldCheckService
      * @param  array<string, mixed>  $payload
      * @return array<string, mixed>
      */
-    public function confirm(FieldCheck $check, ManifestPassenger $passenger, array $payload, Officer $officer, Request $request): array
+    public function confirm(FieldCheck $check, string $passenger, array $payload, Officer $officer, Request $request): array
     {
         $seat = $this->seat($check, $passenger);
         $hadIssue = in_array($seat->status, ['mismatch', 'unverified', 'flagged'], true);
@@ -137,13 +135,13 @@ class EmfFieldCheckService
             'reason' => null,
         ])->save();
 
-        $passenger->forceFill(['verdict' => 'clear', 'checked_at' => now()])->save();
+        $this->markPassenger($seat, ['verdict' => 'clear', 'checked_at' => now()]);
         $this->closeSeatAlert($seat, 'cleared', 'Passenger confirmed at the checkpoint.');
         $this->refreshCounts($check);
-        $this->audit->record($officer, 'field.seat_confirmed', 'field_check', $check->id, 'Confirmed seat '.$passenger->seat, 'done', [], $request);
+        $this->audit->record($officer, 'field.seat_confirmed', 'field_check', $check->id, 'Confirmed seat '.$seat->seat, 'done', [], $request);
 
         return [
-            'message' => 'Seat '.$passenger->seat.' confirmed.',
+            'message' => 'Seat '.$seat->seat.' confirmed.',
             'seat' => $this->presenter->seat($seat->fresh()),
             'check' => $this->presenter->workspace($check->fresh(['seats.passenger', 'manifest', 'officer', 'incident'])),
         ];
@@ -153,7 +151,7 @@ class EmfFieldCheckService
      * @param  array<string, mixed>  $payload
      * @return array<string, mixed>
      */
-    public function flag(FieldCheck $check, ManifestPassenger $passenger, array $payload, Officer $officer, Request $request): array
+    public function flag(FieldCheck $check, string $passenger, array $payload, Officer $officer, Request $request): array
     {
         $seat = $this->seat($check, $passenger);
         $reason = (string) $payload['reason'];
@@ -162,9 +160,9 @@ class EmfFieldCheckService
             'unverified_id' => 'unverified',
             default => 'flagged',
         };
-        $passenger->forceFill(['verdict' => $status])->save();
+        $this->markPassenger($seat, ['verdict' => $status]);
 
-        $alert = $this->createSeatAlert($check, $passenger, $seat, $reason, (string) ($payload['note'] ?? ''), $status);
+        $alert = $this->createSeatAlert($check, $seat, $reason, (string) ($payload['note'] ?? ''), $status);
         $seat->forceFill([
             'status' => $status,
             'reason' => $reason,
@@ -173,10 +171,10 @@ class EmfFieldCheckService
             'alert_id' => $alert->id,
         ])->save();
         $this->refreshCounts($check);
-        $this->audit->record($officer, 'field.seat_flagged', 'field_check', $check->id, 'Flagged seat '.$passenger->seat.' — '.$reason, 'warning', ['alertId' => $alert->id], $request);
+        $this->audit->record($officer, 'field.seat_flagged', 'field_check', $check->id, 'Flagged seat '.$seat->seat.' — '.$reason, 'warning', ['alertId' => $alert->id], $request);
 
         return [
-            'message' => 'Seat '.$passenger->seat.' flagged successfully.',
+            'message' => 'Seat '.$seat->seat.' flagged successfully.',
             'reason' => $reason,
             'alertId' => $alert->id,
             'alertNumber' => $alert->alert_number,
@@ -189,7 +187,7 @@ class EmfFieldCheckService
      * @param  array<string, mixed>  $payload
      * @return array<string, mixed>
      */
-    public function resolve(FieldCheck $check, ManifestPassenger $passenger, array $payload, Officer $officer, Request $request): array
+    public function resolve(FieldCheck $check, string $passenger, array $payload, Officer $officer, Request $request): array
     {
         $seat = $this->seat($check, $passenger);
 
@@ -203,13 +201,13 @@ class EmfFieldCheckService
             'resolved_at' => now(),
             'resolved_by' => $officer->id,
         ])->save();
-        $passenger->forceFill(['verdict' => 'clear', 'checked_at' => now()])->save();
+        $this->markPassenger($seat, ['verdict' => 'clear', 'checked_at' => now()]);
         $this->closeSeatAlert($seat, 'cleared', (string) ($payload['note'] ?? 'Resolved by field officer.'));
         $this->refreshCounts($check);
-        $this->audit->record($officer, 'field.seat_resolved', 'field_check', $check->id, 'Resolved seat '.$passenger->seat, 'done', [], $request);
+        $this->audit->record($officer, 'field.seat_resolved', 'field_check', $check->id, 'Resolved seat '.$seat->seat, 'done', [], $request);
 
         return [
-            'message' => 'Seat '.$passenger->seat.' resolved.',
+            'message' => 'Seat '.$seat->seat.' resolved.',
             'seat' => $this->presenter->seat($seat->fresh()),
             'check' => $this->presenter->workspace($check->fresh(['seats.passenger', 'manifest', 'officer', 'incident'])),
         ];
@@ -219,22 +217,23 @@ class EmfFieldCheckService
      * @param  array<string, mixed>  $payload
      * @return array<string, mixed>
      */
-    public function escalate(FieldCheck $check, ManifestPassenger $passenger, array $payload, Officer $officer, Request $request): array
+    public function escalate(FieldCheck $check, string $passenger, array $payload, Officer $officer, Request $request): array
     {
         $seat = $this->seat($check, $passenger);
         $category = (string) $payload['category'];
         $severity = (string) ($payload['severity'] ?? 'high');
         $actionTaken = (string) ($payload['actionTaken'] ?? 'vehicle_detained');
         $reference = $this->escalationReference();
+        $manifest = $check->manifest;
 
         $incident = $this->incidents->create([
             'title' => 'Priority alert — '.$category,
             'type' => 'field_escalation',
             'severity' => $severity,
             'summary' => $payload['note'] ?? 'Priority alert raised from the field manifest check.',
-            'manifestId' => $check->manifest_id,
-            'watchlistEntryId' => $passenger->watchlist_entry_id,
-            'location' => $check->manifest->dutyPoint->name ?? 'Checkpoint',
+            'manifestId' => $this->emfManifestId($check),
+            'watchlistEntryId' => $this->watchlistEntryId($seat),
+            'location' => $this->manifestLocation($manifest, $officer),
             'dutyPointId' => $check->duty_point_id,
             'assigneeId' => $payload['assigneeId'] ?? null,
             'source' => 'field_app',
@@ -245,19 +244,19 @@ class EmfFieldCheckService
             'report_state' => 'escalated',
             'signed_at' => now(),
             'signed_by' => $officer->id,
-            'linked_vehicle' => $check->manifest?->vehicle_registration,
+            'linked_vehicle' => $this->manifestVehicle($manifest),
             'occurred_at' => now(),
             'metadata' => array_merge($incident->metadata ?? [], [
                 'fieldCheckId' => $check->id,
                 'seatId' => $seat->id,
-                'seat' => $passenger->seat,
+                'seat' => $seat->seat,
                 'category' => $category,
                 'actionTaken' => $actionTaken,
                 'escalationReference' => $reference,
             ]),
         ])->save();
 
-        $alert = $this->createSeatAlert($check, $passenger, $seat, 'priority_escalation', (string) ($payload['note'] ?? ''), 'critical');
+        $alert = $this->createSeatAlert($check, $seat, 'priority_escalation', (string) ($payload['note'] ?? ''), 'critical');
         $alert->forceFill([
             'status' => 'escalated',
             'assigned_officer_id' => $payload['assigneeId'] ?? null,
@@ -305,7 +304,7 @@ class EmfFieldCheckService
             'opsRoom' => $officer->ops_room ?? 'State command operations room',
             'instructions' => [
                 'Keep the bus at the checkpoint.',
-                'Keep seat '.$passenger->seat.' in sight. Do not release or question them further.',
+                'Keep seat '.$seat->seat.' in sight. Do not release or question them further.',
                 'The ops room will call you within 5 minutes.',
             ],
             'check' => $this->presenter->workspace($check->fresh(['seats.passenger', 'manifest', 'officer', 'incident'])),
@@ -325,8 +324,13 @@ class EmfFieldCheckService
         $severity = (string) ($payload['severity'] ?? 'critical');
         $actionTaken = (string) ($payload['actionTaken'] ?? 'vehicle_detained');
         $occurredAt = isset($payload['occurredAt']) ? Carbon::parse((string) $payload['occurredAt']) : now();
-        $checkpoint = (string) ($payload['checkpoint'] ?? data_get($manifest, 'dutyPoint.name') ?? data_get($officer, 'dutyPoint.name') ?? 'Checkpoint');
+        $checkpoint = (string) ($payload['checkpoint'] ?? $this->manifestLocation($manifest, $officer));
         $reference = $this->escalationReference();
+        $subjectId = match (true) {
+            $manifest instanceof EmfManifest => $manifest->id,
+            $manifest instanceof RoadManifest => 'road_'.$manifest->id,
+            default => null,
+        };
 
         $incident = $this->incidents->create([
             'title' => 'Vehicle priority alert — '.$category,
@@ -334,7 +338,7 @@ class EmfFieldCheckService
             'category' => $category,
             'severity' => $severity,
             'summary' => $payload['note'] ?? 'Vehicle-wide priority alert raised from the field manifest check.',
-            'manifestId' => data_get($manifest, 'id'),
+            'manifestId' => $this->emfManifestId($check),
             'location' => $checkpoint,
             'dutyPointId' => $check->duty_point_id,
             'assigneeId' => $payload['assigneeId'] ?? null,
@@ -346,14 +350,14 @@ class EmfFieldCheckService
             'report_state' => 'escalated',
             'signed_at' => now(),
             'signed_by' => $officer->id,
-            'linked_vehicle' => data_get($manifest, 'vehicle_registration'),
+            'linked_vehicle' => $this->manifestVehicle($manifest),
             'occurred_at' => $occurredAt,
             'metadata' => array_merge($incident->metadata ?? [], [
                 'fieldCheckId' => $check->id,
                 'scope' => 'vehicle',
                 'category' => $category,
                 'actionTaken' => $actionTaken,
-                'vehicleType' => $payload['vehicleType'] ?? data_get($manifest, 'vehicle_type'),
+                'vehicleType' => $payload['vehicleType'] ?? $this->manifestVehicleType($manifest),
                 'subjectName' => $payload['subjectName'] ?? null,
                 'checkpoint' => $checkpoint,
                 'occurredAt' => $occurredAt->toIso8601String(),
@@ -383,17 +387,17 @@ class EmfFieldCheckService
             'id' => 'al_'.Str::lower((string) Str::ulid()),
             'alert_number' => $this->alertNumber(),
             'type' => 'critical',
-            'title' => 'Vehicle priority alert — '.(data_get($manifest, 'vehicle_registration') ?? data_get($manifest, 'manifest_number') ?? 'vehicle'),
+            'title' => 'Vehicle priority alert — '.($this->manifestVehicle($manifest) ?? $this->manifestLabel($manifest) ?? 'vehicle'),
             'summary' => $payload['note'] ?? 'Vehicle-wide priority alert from the field app.',
             'subject_type' => 'vehicle',
-            'subject_id' => data_get($manifest, 'id'),
-            'manifest_id' => data_get($manifest, 'id'),
+            'subject_id' => $subjectId,
+            'manifest_id' => $this->emfManifestId($check),
             'confidence' => null,
-            'mode' => data_get($manifest, 'mode'),
-            'route' => $manifest ? $manifest->route_origin.' → '.$manifest->route_destination : null,
+            'mode' => $this->manifestMode($manifest),
+            'route' => $this->manifestRoute($manifest),
             'duty_point_id' => $check->duty_point_id,
-            'state_code' => data_get($manifest, 'state_code') ?? $officer->state_code,
-            'lga_id' => data_get($manifest, 'lga_id') ?? $officer->lga_id,
+            'state_code' => $manifest instanceof EmfManifest ? $manifest->state_code : $officer->state_code,
+            'lga_id' => $manifest instanceof EmfManifest ? $manifest->lga_id : $officer->lga_id,
             'status' => 'escalated',
             'sla_seconds' => 120,
             'detected_at' => now(),
@@ -428,11 +432,11 @@ class EmfFieldCheckService
         ])->save();
         $this->refreshCounts($check);
 
-        if ($manifest) {
+        if ($manifest instanceof EmfManifest) {
             FieldManifestEvent::create([
                 'manifest_id' => $manifest->id,
                 'event_type' => 'vehicle_priority_alert',
-                'location' => data_get($manifest, 'dutyPoint.name') ?? data_get($officer, 'dutyPoint.name') ?? 'Checkpoint',
+                'location' => $manifest->dutyPoint?->name ?? $officer->dutyPoint?->name ?? 'Checkpoint',
                 'logged_at' => now(),
                 'source' => 'manual',
                 'note' => 'Vehicle-wide priority alert '.$reference,
@@ -561,7 +565,7 @@ class EmfFieldCheckService
         ])->save();
 
         $manifest = $check->manifest;
-        if ($manifest) {
+        if ($manifest instanceof EmfManifest) {
             $manifest->forceFill([
                 'arrival_status' => 'checked',
                 'verdict' => 'clear',
@@ -575,7 +579,7 @@ class EmfFieldCheckService
             FieldManifestEvent::create([
                 'manifest_id' => $manifest->id,
                 'event_type' => 'vehicle_cleared',
-                'location' => $check->dutyPoint->name ?? 'Checkpoint',
+                'location' => $check->dutyPoint?->name ?? 'Checkpoint',
                 'logged_at' => now(),
                 'source' => 'manual',
                 'note' => 'Vehicle cleared with reference '.$reference,
@@ -599,11 +603,11 @@ class EmfFieldCheckService
      * @param  list<string>  $fields
      * @return array<string, mixed>
      */
-    public function reveal(FieldCheck $check, ManifestPassenger $passenger, array $fields, string $reason, Officer $officer, Request $request): array
+    public function reveal(FieldCheck $check, string $passenger, array $fields, string $reason, Officer $officer, Request $request): array
     {
         $seat = $this->seat($check, $passenger);
         $values = $this->presenter->reveal($seat, $fields);
-        $this->audit->record($officer, 'field.identity_revealed', 'manifest_passenger', $passenger->id, 'Revealed '.implode(', ', $fields).' for seat '.$passenger->seat, 'warning', ['reason' => $reason], $request);
+        $this->audit->record($officer, 'field.identity_revealed', 'manifest_passenger', $seat->manifest_passenger_id, 'Revealed '.implode(', ', $fields).' for seat '.$seat->seat, 'warning', ['reason' => $reason], $request);
 
         return [
             'message' => 'Identity fields revealed.',
@@ -624,11 +628,77 @@ class EmfFieldCheckService
         return ['message' => 'Note added.', 'check' => $this->presenter->workspace($check->fresh(['seats.passenger', 'manifest', 'officer', 'incident']))];
     }
 
-    private function seat(FieldCheck $check, ManifestPassenger $passenger): FieldCheckSeat
+    /**
+     * @return list<array{id: string, type: string, seat: string|null, status: string, reason: string|null, identity: array<string, mixed>}>
+     */
+    private function passengerRows(EmfManifest|RoadManifest $manifest): array
     {
+        if ($manifest instanceof RoadManifest) {
+            $manifest->loadMissing('trip');
+            $trip = $manifest->trip;
+
+            $passengers = $trip
+                ? TripBooking::query()
+                    ->whereIn('trip_id', array_values(array_unique(array_filter([(string) $trip->id, (string) $trip->uuid]))))
+                    ->with('tripBookingPassengers')
+                    ->get()
+                    ->flatMap(fn (TripBooking $booking) => $booking->tripBookingPassengers)
+                : collect();
+
+            return $passengers->map(fn (TripBookingPassenger $passenger): array => [
+                'id' => (string) $passenger->id,
+                'type' => TripBookingPassenger::class,
+                'seat' => $passenger->selected_seat,
+                'status' => 'pending',
+                'reason' => null,
+                'identity' => [
+                    'name' => $passenger->name,
+                    'nin' => null,
+                    'dob' => null,
+                    'sex' => $passenger->gender,
+                    'phone' => $passenger->phone_number,
+                    'photoUrl' => null,
+                    'confidence' => null,
+                ],
+            ])->values()->all();
+        }
+
+        $manifest->loadMissing('passengers');
+
+        return $manifest->passengers->map(function (ManifestPassenger $passenger): array {
+            $status = match ($passenger->verdict) {
+                'flagged' => 'flagged',
+                'mismatch' => 'mismatch',
+                'unverified' => 'unverified',
+                default => 'pending',
+            };
+
+            return [
+                'id' => $passenger->id,
+                'type' => ManifestPassenger::class,
+                'seat' => $passenger->seat,
+                'status' => $status,
+                'reason' => $status !== 'pending' ? 'flagged_at_booking' : null,
+                'identity' => [
+                    'name' => $passenger->full_name,
+                    'nin' => $passenger->nin,
+                    'dob' => $passenger->dob?->format('Y-m-d'),
+                    'sex' => $passenger->sex,
+                    'phone' => $passenger->phone,
+                    'photoUrl' => $passenger->photo_url,
+                    'confidence' => $passenger->identity_confidence,
+                ],
+            ];
+        })->values()->all();
+    }
+
+    private function seat(FieldCheck $check, string $passenger): FieldCheckSeat
+    {
+        $passengerId = str_starts_with($passenger, 'pax_road_') ? substr($passenger, 9) : $passenger;
+
         $seat = FieldCheckSeat::query()
             ->where('field_check_id', $check->id)
-            ->where('manifest_passenger_id', $passenger->id)
+            ->where('manifest_passenger_id', $passengerId)
             ->first();
 
         if (! $seat) {
@@ -636,6 +706,18 @@ class EmfFieldCheckService
         }
 
         return $seat;
+    }
+
+    /**
+     * @param  array<string, mixed>  $values
+     */
+    private function markPassenger(FieldCheckSeat $seat, array $values): void
+    {
+        $passenger = $seat->passenger;
+
+        if ($passenger instanceof ManifestPassenger) {
+            $passenger->forceFill($values)->save();
+        }
     }
 
     /**
@@ -673,9 +755,11 @@ class EmfFieldCheckService
         return $counts;
     }
 
-    private function createSeatAlert(FieldCheck $check, ManifestPassenger $passenger, FieldCheckSeat $seat, string $reason, string $note, string $status): Alert
+    private function createSeatAlert(FieldCheck $check, FieldCheckSeat $seat, string $reason, string $note, string $status): Alert
     {
         $manifest = $check->manifest;
+        $passenger = $seat->passenger;
+        $snapshot = (array) ($seat->identity_snapshot ?? []);
         $type = in_array($reason, ['watchlist_hit', 'suspected_impersonation', 'priority_escalation'], true) || $status === 'critical'
             ? 'critical'
             : 'flagged';
@@ -684,28 +768,28 @@ class EmfFieldCheckService
             'id' => 'al_'.Str::lower((string) Str::ulid()),
             'alert_number' => $this->alertNumber(),
             'type' => $type,
-            'title' => 'Seat '.$passenger->seat.' flagged — '.Str::headline($reason),
+            'title' => 'Seat '.$seat->seat.' flagged — '.Str::headline($reason),
             'summary' => $note !== '' ? $note : 'Passenger flagged during field manifest check.',
             'subject_type' => 'passenger',
-            'subject_id' => $passenger->id,
-            'manifest_id' => $check->manifest_id,
-            'watchlist_entry_id' => $passenger->watchlist_entry_id,
-            'confidence' => $passenger->identity_confidence,
-            'mode' => $manifest?->mode,
-            'route' => $manifest ? $manifest->route_origin.' → '.$manifest->route_destination : null,
+            'subject_id' => $seat->manifest_passenger_id,
+            'manifest_id' => $this->emfManifestId($check),
+            'watchlist_entry_id' => $this->watchlistEntryId($seat),
+            'confidence' => $passenger instanceof ManifestPassenger ? $passenger->identity_confidence : ($snapshot['confidence'] ?? null),
+            'mode' => $this->manifestMode($manifest),
+            'route' => $this->manifestRoute($manifest),
             'duty_point_id' => $check->duty_point_id,
-            'state_code' => $manifest?->state_code,
-            'lga_id' => $manifest?->lga_id,
+            'state_code' => $manifest instanceof EmfManifest ? $manifest->state_code : null,
+            'lga_id' => $manifest instanceof EmfManifest ? $manifest->lga_id : null,
             'status' => 'open',
             'sla_seconds' => 120,
             'detected_at' => now(),
             'verified_at' => now(),
             'match_rule' => in_array($reason, ['watchlist_hit', 'priority_escalation'], true) ? 'Exact NIN + name · High risk' : Str::headline($reason),
-            'boarding_point' => $passenger->boarding_point,
+            'boarding_point' => $passenger instanceof ManifestPassenger ? $passenger->boarding_point : null,
             'metadata' => [
                 'fieldCheckId' => $check->id,
                 'seatId' => $seat->id,
-                'seat' => $passenger->seat,
+                'seat' => $seat->seat,
                 'flagReason' => $reason,
             ],
         ]);
@@ -733,6 +817,103 @@ class EmfFieldCheckService
             'resolution' => $note,
             'updated_at' => now(),
         ]);
+    }
+
+    private function emfManifestId(FieldCheck $check): ?string
+    {
+        return $check->manifest instanceof EmfManifest ? $check->manifest->id : null;
+    }
+
+    private function watchlistEntryId(FieldCheckSeat $seat): ?string
+    {
+        $passenger = $seat->passenger;
+
+        return $passenger instanceof ManifestPassenger ? $passenger->watchlist_entry_id : null;
+    }
+
+    private function manifestLabel(EmfManifest|RoadManifest|null $manifest): string
+    {
+        if ($manifest instanceof EmfManifest) {
+            return $manifest->manifest_number;
+        }
+
+        if ($manifest instanceof RoadManifest) {
+            $manifest->loadMissing('trip');
+
+            return (string) ($manifest->trip?->uuid ?? 'road manifest');
+        }
+
+        return 'manifest';
+    }
+
+    private function manifestMode(EmfManifest|RoadManifest|null $manifest): ?string
+    {
+        return match (true) {
+            $manifest instanceof EmfManifest => $manifest->mode,
+            $manifest instanceof RoadManifest => 'road',
+            default => null,
+        };
+    }
+
+    private function manifestRoute(EmfManifest|RoadManifest|null $manifest): ?string
+    {
+        if ($manifest instanceof EmfManifest) {
+            return $manifest->route_origin.' → '.$manifest->route_destination;
+        }
+
+        if ($manifest instanceof RoadManifest) {
+            $manifest->loadMissing(['trip.departureRegion', 'trip.destinationRegion']);
+            $trip = $manifest->trip;
+
+            if (! $trip) {
+                return null;
+            }
+
+            $origin = $trip->from ?? $trip->departureRegion?->name;
+            $destination = $trip->to ?? $trip->destinationRegion?->name;
+
+            return trim(($origin ?? '').' → '.($destination ?? ''), ' →') ?: null;
+        }
+
+        return null;
+    }
+
+    private function manifestVehicle(EmfManifest|RoadManifest|null $manifest): ?string
+    {
+        if ($manifest instanceof EmfManifest) {
+            return $manifest->vehicle_registration;
+        }
+
+        if ($manifest instanceof RoadManifest) {
+            $manifest->loadMissing('trip.vehicle');
+
+            return $manifest->trip?->vehicle?->plate_no;
+        }
+
+        return null;
+    }
+
+    private function manifestVehicleType(EmfManifest|RoadManifest|null $manifest): ?string
+    {
+        if ($manifest instanceof EmfManifest) {
+            return $manifest->vehicle_type;
+        }
+
+        if ($manifest instanceof RoadManifest) {
+            $manifest->loadMissing('trip.vehicle');
+            $vehicle = $manifest->trip?->vehicle;
+
+            return $vehicle?->name ?? $vehicle?->type;
+        }
+
+        return null;
+    }
+
+    private function manifestLocation(EmfManifest|RoadManifest|null $manifest, Officer $officer): string
+    {
+        return ($manifest instanceof EmfManifest ? $manifest->dutyPoint?->name : null)
+            ?? $officer->dutyPoint?->name
+            ?? 'Checkpoint';
     }
 
     private function reference(string $prefix): string

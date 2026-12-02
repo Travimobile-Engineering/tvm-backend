@@ -7,11 +7,13 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\MorphTo;
 
 /**
  * @property string $id
  * @property string $check_reference
  * @property string $manifest_id
+ * @property string|null $manifest_type
  * @property string $officer_id
  * @property string|null $duty_point_id
  * @property string $status
@@ -34,7 +36,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property array<string, mixed>|null $metadata
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
- * @property-read Manifest|null $manifest
+ * @property-read Manifest|\App\Models\Manifest|null $manifest
  * @property-read Officer|null $officer
  * @property-read DutyPoint|null $dutyPoint
  * @property-read Incident|null $incident
@@ -49,7 +51,7 @@ class FieldCheck extends Model
     protected $keyType = 'string';
 
     protected $fillable = [
-        'id', 'check_reference', 'manifest_id', 'officer_id', 'duty_point_id', 'status',
+        'id', 'check_reference', 'manifest_id', 'manifest_type', 'officer_id', 'duty_point_id', 'status',
         'started_at', 'completed_at', 'hold_at', 'hold_acknowledged_at', 'released_at',
         'hold_reason', 'ops_alert_reference', 'clearance_reference', 'incident_id',
         'listed_count', 'confirmed_count', 'flagged_count', 'unverified_count',
@@ -75,11 +77,11 @@ class FieldCheck extends Model
     }
 
     /**
-     * @return BelongsTo<Manifest, $this>
+     * @return MorphTo<Model, $this>
      */
-    public function manifest(): BelongsTo
+    public function manifest(): MorphTo
     {
-        return $this->belongsTo(Manifest::class, 'manifest_id');
+        return $this->morphTo('manifest', 'manifest_type', 'manifest_id');
     }
 
     /**

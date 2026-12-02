@@ -8,6 +8,7 @@ use App\Models\Emf\FieldManifestEvent;
 use App\Models\Emf\Manifest as EmfManifest;
 use App\Models\Emf\ManifestPassenger;
 use App\Models\Manifest as RoadManifest;
+use App\Models\TripBooking;
 use App\Models\TripBookingPassenger;
 use App\Models\User;
 use Illuminate\Support\Str;
@@ -235,8 +236,7 @@ class EmfFieldPresenter
     public function workspace(FieldCheck $check): array
     {
         $check->loadMissing([
-            'manifest.passengers',
-            'manifest.dutyPoint',
+            'manifest',
             'officer',
             'seats.passenger',
             'seats.alert',
@@ -354,58 +354,102 @@ class EmfFieldPresenter
      */
     public function seat(FieldCheckSeat $seat): array
     {
-        $passenger = $seat->passenger;
-        $record = $passenger->nin_record ?? [];
+        $identity = $this->seatIdentity($seat);
+        $record = $identity['record'];
 
         return [
             'seatId' => $seat->id,
-            'passengerId' => $seat->manifest_passenger_id,
+            'passengerId' => $this->seatPassengerId($seat),
             'seat' => $seat->seat,
-            'room' => data_get($passenger, 'room') ?? $seat->seat,
-            'fullName' => $passenger?->full_name,
-            'initials' => $passenger ? $this->initials($passenger->full_name) : null,
+            'room' => $identity['room'],
+            'fullName' => $identity['name'],
+            'initials' => $identity['name'] ? $this->initials($identity['name']) : null,
             'status' => $seat->status,
             'reason' => $seat->reason,
             'note' => $seat->note,
-            'checkInAt' => $passenger?->check_in_at?->toIso8601String(),
-            'checkOutAt' => $passenger?->check_out_at?->toIso8601String(),
+            'checkInAt' => $identity['checkInAt'],
+            'checkOutAt' => $identity['checkOutAt'],
             'confirmedAt' => $seat->confirmed_at?->toIso8601String(),
             'flaggedAt' => $seat->flagged_at?->toIso8601String(),
             'resolvedAt' => $seat->resolved_at?->toIso8601String(),
             'alertId' => $seat->alert_id,
             'incidentId' => $seat->incident_id,
             'identity' => [
-                'photoUrl' => $passenger?->photo_url,
-                'age' => $passenger?->dob?->age,
-                'sex' => $passenger?->sex,
-                'ninMasked' => $this->mask($passenger?->nin),
-                'phoneMasked' => $this->mask($passenger?->phone),
-                'confidence' => $passenger?->identity_confidence,
-                'verifiedAt' => $passenger?->checked_at?->toIso8601String(),
+                'photoUrl' => $identity['photoUrl'],
+                'age' => $identity['age'],
+                'sex' => $identity['sex'],
+                'ninMasked' => $this->mask($identity['nin']),
+                'phoneMasked' => $this->mask($identity['phone']),
+                'confidence' => $identity['confidence'],
+                'verifiedAt' => $identity['verifiedAt'],
                 'manifestRecord' => [
-                    'name' => $passenger?->full_name,
-                    'dob' => $passenger?->dob?->format('Y-m-d'),
-                    'sex' => $passenger?->sex,
-                    'phone' => $passenger?->phone,
-                    'room' => data_get($passenger, 'room') ?? $seat->seat,
-                    'checkInAt' => $passenger?->check_in_at?->toIso8601String(),
-                    'checkOutAt' => $passenger?->check_out_at?->toIso8601String(),
+                    'name' => $identity['name'],
+                    'dob' => $identity['dob'],
+                    'sex' => $identity['sex'],
+                    'phone' => $identity['phone'],
+                    'room' => $identity['room'],
+                    'checkInAt' => $identity['checkInAt'],
+                    'checkOutAt' => $identity['checkOutAt'],
                 ],
                 'ninRecord' => [
-                    'name' => $record['name'] ?? $passenger?->full_name,
-                    'dob' => $record['dob'] ?? $passenger?->dob?->format('Y-m-d'),
-                    'sex' => $record['sex'] ?? $passenger?->sex,
-                    'phone' => $record['phone'] ?? $passenger?->phone,
-                    'photoUrl' => $record['photoUrl'] ?? $passenger?->photo_url,
+                    'name' => $record['name'] ?? $identity['name'],
+                    'dob' => $record['dob'] ?? $identity['dob'],
+                    'sex' => $record['sex'] ?? $identity['sex'],
+                    'phone' => $record['phone'] ?? $identity['phone'],
+                    'photoUrl' => $record['photoUrl'] ?? $identity['photoUrl'],
                 ],
                 'matches' => [
-                    'name' => $this->namesMatch($passenger),
-                    'dob' => ($record['dob'] ?? $passenger?->dob?->format('Y-m-d')) === $passenger?->dob?->format('Y-m-d'),
-                    'sex' => ($record['sex'] ?? $passenger?->sex) === $passenger?->sex,
-                    'phone' => ($record['phone'] ?? $passenger?->phone) === $passenger?->phone,
+                    'name' => $this->normalizeName((string) ($record['name'] ?? $identity['name'] ?? '')) === $this->normalizeName((string) ($identity['name'] ?? '')),
+                    'dob' => ($record['dob'] ?? $identity['dob']) === $identity['dob'],
+                    'sex' => ($record['sex'] ?? $identity['sex']) === $identity['sex'],
+                    'phone' => ($record['phone'] ?? $identity['phone']) === $identity['phone'],
                 ],
             ],
             'actions' => $this->seatActions($seat),
+        ];
+    }
+
+    /**
+     * @return array{name: string|null, sex: string|null, dob: string|null, phone: string|null, nin: string|null, photoUrl: string|null, confidence: int|null, age: int|null, room: string|null, checkInAt: string|null, checkOutAt: string|null, verifiedAt: string|null, record: array<string, mixed>}
+     */
+    private function seatIdentity(FieldCheckSeat $seat): array
+    {
+        $passenger = $seat->passenger;
+
+        if ($passenger instanceof ManifestPassenger) {
+            return [
+                'name' => $passenger->full_name,
+                'sex' => $passenger->sex,
+                'dob' => $passenger->dob?->format('Y-m-d'),
+                'phone' => $passenger->phone,
+                'nin' => $passenger->nin,
+                'photoUrl' => $passenger->photo_url,
+                'confidence' => $passenger->identity_confidence,
+                'age' => $passenger->dob?->age,
+                'room' => $passenger->room ?? $seat->seat,
+                'checkInAt' => $passenger->check_in_at?->toIso8601String(),
+                'checkOutAt' => $passenger->check_out_at?->toIso8601String(),
+                'verifiedAt' => $passenger->checked_at?->toIso8601String(),
+                'record' => $passenger->nin_record ?? [],
+            ];
+        }
+
+        $snapshot = (array) ($seat->identity_snapshot ?? []);
+
+        return [
+            'name' => $snapshot['name'] ?? null,
+            'sex' => $snapshot['sex'] ?? null,
+            'dob' => $snapshot['dob'] ?? null,
+            'phone' => $snapshot['phone'] ?? null,
+            'nin' => $snapshot['nin'] ?? null,
+            'photoUrl' => $snapshot['photoUrl'] ?? null,
+            'confidence' => $snapshot['confidence'] ?? null,
+            'age' => null,
+            'room' => $seat->seat,
+            'checkInAt' => null,
+            'checkOutAt' => null,
+            'verifiedAt' => null,
+            'record' => [],
         ];
     }
 
@@ -416,13 +460,15 @@ class EmfFieldPresenter
     public function reveal(FieldCheckSeat $seat, array $fields): array
     {
         $passenger = $seat->passenger;
+        $snapshot = (array) ($seat->identity_snapshot ?? []);
+        $isEmfPassenger = $passenger instanceof ManifestPassenger;
         $data = [];
 
         if (in_array('nin', $fields, true)) {
-            $data['nin'] = $passenger?->nin;
+            $data['nin'] = $isEmfPassenger ? $passenger->nin : ($snapshot['nin'] ?? null);
         }
         if (in_array('phone', $fields, true)) {
-            $data['phone'] = $passenger?->phone;
+            $data['phone'] = $isEmfPassenger ? $passenger->phone : ($snapshot['phone'] ?? null);
         }
 
         return $data;
@@ -474,25 +520,33 @@ class EmfFieldPresenter
      */
     private function roadManifest(RoadManifest $manifest, bool $includeTracking, bool $includePassengers): array
     {
+        $manifest->loadMissing([
+            'trip.vehicle.user',
+            'trip.departureRegion',
+            'trip.destinationRegion',
+            'trip.transitCompany',
+            'trip.tripBookings.tripBookingPassengers',
+        ]);
+
         $trip = $manifest->trip;
-        $vehicle = $trip->vehicle;
+        $vehicle = $trip?->vehicle;
         $passengers = $this->roadPassengers($manifest);
 
         $data = [
             'manifestId' => 'road_'.$manifest->id,
-            'manifestNumber' => $trip->uuid,
+            'manifestNumber' => $trip?->uuid,
             'mode' => 'road',
-            'operator' => $trip->transitCompany->name ?? $vehicle->name,
-            'vehicleRegistration' => $vehicle->plate_no,
-            'vehicleType' => $vehicle->name ?? $vehicle->type,
+            'operator' => $trip?->transitCompany?->name ?? $vehicle?->name,
+            'vehicleRegistration' => $vehicle?->plate_no,
+            'vehicleType' => $vehicle?->name ?? $vehicle?->type,
             'propertyType' => null,
-            'driverName' => $this->driverName($vehicle->user),
+            'driverName' => $this->driverName($vehicle?->user),
             'route' => [
-                'origin' => $trip->from ?? $trip->departureRegion->name,
-                'destination' => $trip->to ?? $trip->destinationRegion->name,
+                'origin' => $trip?->from ?? $trip?->departureRegion?->name,
+                'destination' => $trip?->to ?? $trip?->destinationRegion?->name,
             ],
             'property' => null,
-            'seats' => $vehicle->capacity,
+            'seats' => $vehicle?->capacity,
             'passengerCount' => count($passengers),
             'checkedCount' => 0,
             'verdict' => 'unverified',
@@ -526,11 +580,20 @@ class EmfFieldPresenter
      */
     private function roadPassengers(RoadManifest $manifest): array
     {
-        $passengers = $manifest->trip->tripBookings->flatMap(
-            fn ($booking) => $booking->tripBookingPassengers
-        ) ?? collect();
+        $trip = $manifest->trip;
 
-        return $passengers->values()
+        if (! $trip) {
+            return [];
+        }
+
+        $bookings = TripBooking::query()
+            ->whereIn('trip_id', array_values(array_unique(array_filter([(string) $trip->id, (string) $trip->uuid]))))
+            ->with('tripBookingPassengers')
+            ->get();
+
+        return $bookings
+            ->flatMap(fn (TripBooking $booking) => $booking->tripBookingPassengers)
+            ->values()
             ->map(fn (TripBookingPassenger $passenger): array => $this->roadPassenger($passenger))
             ->all();
     }
@@ -594,6 +657,13 @@ class EmfFieldPresenter
         $name = trim(($firstName ?? '').' '.($lastName ?? ''));
 
         return $name === '' ? null : $name;
+    }
+
+    private function seatPassengerId(FieldCheckSeat $seat): string
+    {
+        return $seat->passenger_type === TripBookingPassenger::class
+            ? 'pax_road_'.$seat->manifest_passenger_id
+            : (string) $seat->manifest_passenger_id;
     }
 
     /**

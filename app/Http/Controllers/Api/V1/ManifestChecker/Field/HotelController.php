@@ -73,11 +73,17 @@ class HotelController extends EmfApiController
         }
 
         if ($resolved instanceof RoadManifest) {
+            $check = FieldCheck::query()
+                ->where('manifest_id', (string) $resolved->id)
+                ->where('manifest_type', $resolved::class)
+                ->latest('started_at')
+                ->first();
+
             return $this->success([
                 ...$this->presenter->manifest($resolved, true, true),
                 'summary' => null,
-                'latestCheck' => null,
-                'actions' => ['search_passengers', 'report_incident', 'escalate'],
+                'latestCheck' => $check ? $this->presenter->check($check) : null,
+                'actions' => ['start_check', 'search_passengers', 'report_incident', 'escalate'],
             ], 'Manifest detail.');
         }
 

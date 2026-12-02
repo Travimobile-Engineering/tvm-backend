@@ -170,4 +170,34 @@ abstract class EmfApiTestCase extends TestCase
 
         return $uuid;
     }
+
+    /**
+     * @param  list<array{name: string, seat: string, gender?: string, phone?: string}>  $passengers
+     */
+    protected function addRoadPassengers(string $tripUuid, array $passengers): void
+    {
+        $bookingId = DB::table('trip_bookings')->insertGetId([
+            'booking_id' => 'BK-'.Str::upper(Str::random(10)),
+            'trip_id' => $tripUuid,
+            'user_id' => User::query()->value('id'),
+            'payment_status' => 1,
+            'status' => 1,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        foreach ($passengers as $passenger) {
+            DB::table('trip_booking_passengers')->insert([
+                'trip_booking_id' => $bookingId,
+                'name' => $passenger['name'],
+                'email' => Str::slug($passenger['name']).'@field.test',
+                'phone_number' => $passenger['phone'] ?? '+2348000000000',
+                'gender' => $passenger['gender'] ?? 'female',
+                'selected_seat' => $passenger['seat'],
+                'on_seat' => true,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+    }
 }
