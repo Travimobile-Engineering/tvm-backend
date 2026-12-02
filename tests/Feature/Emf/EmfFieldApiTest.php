@@ -91,6 +91,41 @@ class EmfFieldApiTest extends EmfApiTestCase
             ->assertJsonPath('data.scope', 'incident');
     }
 
+    public function test_field_check_can_start_for_a_road_manifest(): void
+    {
+        $tripCode = $this->makeRoadManifest('BGT 956 LG');
+        $this->addRoadPassengers($tripCode, [
+            ['name' => 'Ada Nwosu', 'seat' => '1'],
+            ['name' => 'Ngozi Okafor', 'seat' => '2'],
+        ]);
+
+        $search = $this->getJson('/api/v1/manifest-checker/field/search?q=BGT 956 LG&type=transport')
+            ->assertOk()
+            ->assertJsonPath('data.found', true)
+            ->assertJsonPath('data.manifest.vehicleRegistration', 'BGT 956 LG')
+            ->json('data');
+
+        $manifestId = $search['manifest']['manifestId'];
+        $this->assertStringStartsWith('road_', $manifestId);
+
+        $workspace = $this->postJson('/api/v1/manifest-checker/field/manifests/'.$manifestId.'/checks')
+            ->assertCreated()
+            ->assertJsonPath('data.manifest.manifestId', $manifestId)
+            ->assertJsonPath('data.manifest.vehicleRegistration', 'BGT 956 LG')
+            ->assertJsonPath('data.manifest.mode', 'road')
+            ->assertJsonPath('data.counts.listed', 2)
+            ->assertJsonCount(2, 'data.seats')
+            ->json('data');
+
+        $seat = $workspace['seats'][0];
+        $this->assertStringStartsWith('pax_road_', $seat['passengerId']);
+
+        $this->postJson('/api/v1/manifest-checker/field/checks/'.$workspace['checkId'].'/seats/'.$seat['passengerId'].'/confirm')
+            ->assertOk()
+            ->assertJsonPath('data.seat.status', 'present')
+            ->assertJsonPath('data.check.counts.present', 1);
+    }
+
     public function test_field_check_confirm_flag_resolve_and_clear_vehicle(): void
     {
         $manifest = $this->makeManifest('mf_clear_test', 'PHC 482 XA', [

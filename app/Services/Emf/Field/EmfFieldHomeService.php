@@ -201,7 +201,7 @@ class EmfFieldHomeService
                 return [
                     'manifest' => [
                         ...$this->presenter->manifest($manifest, true),
-                        'canStartCheck' => false,
+                        'canStartCheck' => true,
                     ],
                 ];
             }

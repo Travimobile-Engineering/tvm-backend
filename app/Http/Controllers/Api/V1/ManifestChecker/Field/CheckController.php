@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1\ManifestChecker\Field;
 
 use App\Contracts\NpisCloudStorage;
+use App\Exceptions\NpisApiException;
 use App\Http\Controllers\Api\V1\ManifestChecker\EmfApiController;
 use App\Http\Requests\Emf\Field\ConfirmSeatRequest;
 use App\Http\Requests\Emf\Field\EscalateSeatRequest;
@@ -14,10 +15,10 @@ use App\Http\Requests\Emf\Field\ResolveSeatRequest;
 use App\Http\Requests\Emf\Field\RevealRequest;
 use App\Http\Requests\Emf\Field\VehicleAlertRequest;
 use App\Models\Emf\FieldCheck;
-use App\Models\Emf\Manifest;
-use App\Models\Emf\ManifestPassenger;
+use App\Models\Emf\Manifest as EmfManifest;
 use App\Models\Emf\Officer;
 use App\Services\Emf\Field\EmfFieldCheckService;
+use App\Services\Emf\Field\EmfFieldManifestResolver;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -26,13 +27,20 @@ class CheckController extends EmfApiController
     public function __construct(
         private readonly EmfFieldCheckService $checks,
         private readonly NpisCloudStorage $cloud,
+        private readonly EmfFieldManifestResolver $manifests,
     ) {}
 
-    public function start(Request $request, Manifest $manifest): JsonResponse
+    public function start(Request $request, string $manifest): JsonResponse
     {
         $officer = $this->officer($request);
-        $this->guardState($manifest->state_code, $officer);
-        $check = $this->checks->start($manifest, $officer, $request);
+        $resolved = $this->manifests->resolve($manifest);
+
+        if (! $resolved) {
+            throw NpisApiException::make(404, 'NOT_FOUND', 'Manifest not found.');
+        }
+
+        $this->guardState($resolved instanceof EmfManifest ? $resolved->state_code : null, $officer);
+        $check = $this->checks->start($resolved, $officer, $request);
 
         return $this->success($this->checks->show($check), 'Manifest check started.', 201);
     }
@@ -51,7 +59,7 @@ class CheckController extends EmfApiController
         return $this->success($this->checks->record($check), 'Manifest check record.');
     }
 
-    public function confirm(ConfirmSeatRequest $request, FieldCheck $check, ManifestPassenger $passenger): JsonResponse
+    public function confirm(ConfirmSeatRequest $request, FieldCheck $check, string $passenger): JsonResponse
     {
         $officer = $this->officer($request);
         $this->guardCheck($check, $officer);
@@ -59,7 +67,7 @@ class CheckController extends EmfApiController
         return $this->success($this->checks->confirm($check, $passenger, $request->validated(), $officer, $request), 'Seat confirmed.');
     }
 
-    public function flag(FlagSeatRequest $request, FieldCheck $check, ManifestPassenger $passenger): JsonResponse
+    public function flag(FlagSeatRequest $request, FieldCheck $check, string $passenger): JsonResponse
     {
         $officer = $this->officer($request);
         $this->guardCheck($check, $officer);
@@ -67,7 +75,7 @@ class CheckController extends EmfApiController
         return $this->success($this->checks->flag($check, $passenger, $request->validated(), $officer, $request), 'Seat flagged.');
     }
 
-    public function resolve(ResolveSeatRequest $request, FieldCheck $check, ManifestPassenger $passenger): JsonResponse
+    public function resolve(ResolveSeatRequest $request, FieldCheck $check, string $passenger): JsonResponse
     {
         $officer = $this->officer($request);
         $this->guardCheck($check, $officer);
@@ -75,7 +83,7 @@ class CheckController extends EmfApiController
         return $this->success($this->checks->resolve($check, $passenger, $request->validated(), $officer, $request), 'Seat resolved.');
     }
 
-    public function escalate(EscalateSeatRequest $request, FieldCheck $check, ManifestPassenger $passenger): JsonResponse
+    public function escalate(EscalateSeatRequest $request, FieldCheck $check, string $passenger): JsonResponse
     {
         $officer = $this->officer($request);
         $this->guardCheck($check, $officer);
@@ -134,7 +142,7 @@ class CheckController extends EmfApiController
         return $this->success($this->checks->clearVehicle($check, $request->validate(['note' => ['nullable', 'string', 'max:2000']]), $officer, $request), 'Vehicle cleared.');
     }
 
-    public function reveal(RevealRequest $request, FieldCheck $check, ManifestPassenger $passenger): JsonResponse
+    public function reveal(RevealRequest $request, FieldCheck $check, string $passenger): JsonResponse
     {
         $officer = $this->officer($request);
         $this->guardCheck($check, $officer);
@@ -159,6 +167,8 @@ class CheckController extends EmfApiController
 
     private function guardCheck(FieldCheck $check, Officer $officer): void
     {
-        $this->guardState($check->manifest?->state_code, $officer);
+        $manifest = $check->manifest;
+
+        $this->guardState($manifest instanceof EmfManifest ? $manifest->state_code : null, $officer);
     }
 }
