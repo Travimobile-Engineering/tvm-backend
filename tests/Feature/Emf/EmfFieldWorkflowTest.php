@@ -8,6 +8,7 @@ use App\Services\Emf\TotpService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Http;
 
 class EmfFieldWorkflowTest extends EmfApiTestCase
 {
@@ -18,7 +19,8 @@ class EmfFieldWorkflowTest extends EmfApiTestCase
             'password' => 'Password@123',
         ])->assertOk()
             ->assertJsonPath('data.officer.email', 'ada@test.local')
-            ->assertJsonPath('data.officer.serviceNumber', 'NPF-1001');
+            ->assertJsonPath('data.officer.serviceNumber', 'NPF-1001')
+            ->assertJsonPath('data.officer.accountType', 'road');
 
         $this->postJson('/api/v1/manifest-checker/auth/login', [
             'serviceNumber' => 'NPF-1001',
@@ -120,14 +122,14 @@ class EmfFieldWorkflowTest extends EmfApiTestCase
             ['name' => 'Chiamaka Okafor', 'seat' => '03', 'verdict' => 'mismatch'],
         ]);
 
-        $this->getJson('/api/v1/manifest-checker/field/search?q=PHC 900 ZZ')
+        $this->getJson('/api/v1/manifest-checker/field/manifests/'.$manifest->id)
             ->assertOk()
-            ->assertJsonPath('data.manifest.passengers.0.passengerId', 'pax_mf_passenger_rows_0')
-            ->assertJsonPath('data.manifest.passengers.0.actions.0', 'resolve')
-            ->assertJsonPath('data.manifest.passengers.0.identity.ninRecord.name', 'Chiamaka Okafor')
-            ->assertJsonStructure(['data' => ['manifest' => ['passengers' => [[
+            ->assertJsonPath('data.passengers.0.passengerId', 'pax_mf_passenger_rows_0')
+            ->assertJsonPath('data.passengers.0.actions.0', 'resolve')
+            ->assertJsonPath('data.passengers.0.identity.ninRecord.name', 'Chiamaka Okafor')
+            ->assertJsonStructure(['data' => ['passengers' => [[
                 'passengerId', 'seat', 'fullName', 'status', 'actions', 'identity' => ['manifestRecord', 'ninRecord', 'matches'],
-            ]]]]]);
+            ]]]]);
 
         $this->getJson('/api/v1/manifest-checker/field/manifests/'.$manifest->id.'/passengers')
             ->assertOk()
@@ -310,6 +312,45 @@ class EmfFieldWorkflowTest extends EmfApiTestCase
             ->assertJsonPath('data.status', 'on_hold');
     }
 
+    public function test_hotel_manifest_search_falls_back_to_hotel_management_service(): void
+    {
+        config()->set('services.hotel_management.url', 'http://hotel-management.test/api');
+
+        Http::fake([
+            'hotel-management.test/api/hotel/internal/manifests/search*' => Http::response([
+                'status' => true,
+                'message' => 'Manifest found',
+                'data' => [
+                    'manifest' => [
+                        'id' => 42,
+                        'manifestNumber' => 'MNF-301126-001',
+                        'hotelName' => 'Presidential Hotel',
+                        'hotelAddress' => '14 Aba Road, GRA Phase 2',
+                        'category' => '3-star hotel',
+                        'totalGuests' => 2,
+                    ],
+                    'guests' => [
+                        ['id' => 1, 'fullName' => 'Chiamaka Okafor', 'room' => '214', 'checkInAt' => '2026-11-30', 'checkOutAt' => '2026-12-02'],
+                        ['id' => 2, 'fullName' => 'Ngozi Eze', 'room' => '215', 'checkInAt' => '2026-12-01', 'checkOutAt' => '2026-12-03'],
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        $this->getJson('/api/v1/manifest-checker/field/search?q=MNF-301126-001&type=hotel')
+            ->assertOk()
+            ->assertJsonPath('data.found', true)
+            ->assertJsonPath('data.manifest.manifestNumber', 'MNF-301126-001')
+            ->assertJsonPath('data.manifest.mode', 'hospitality')
+            ->assertJsonPath('data.manifest.property.name', 'Presidential Hotel')
+            ->assertJsonPath('data.manifest.passengerCount', 2)
+            ->assertJsonPath('data.manifest.passengers.0.room', '214')
+            ->assertJsonPath('data.latestCheck', null);
+
+        Http::assertSent(fn ($request): bool => str_contains($request->url(), '/hotel/internal/manifests/search')
+            && $request['manifestNo'] === 'MNF-301126-001');
+    }
+
     public function test_report_meta_exposes_all_road_categories_and_hotel_workflows(): void
     {
         $meta = $this->getJson('/api/v1/manifest-checker/field/reports/meta')
@@ -366,7 +407,7 @@ class EmfFieldWorkflowTest extends EmfApiTestCase
                 'passengerId', 'actions', 'identity' => ['manifestRecord', 'ninRecord'],
             ]]]]);
 
-        $this->getJson('/api/v1/manifest-checker/field/search?q=MNF-999999-001')
+        $this->getJson('/api/v1/manifest-checker/field/search?q=MNF-999999-001&type=hotel')
             ->assertOk()
             ->assertJsonPath('data.found', false)
             ->assertJsonPath('data.message', 'No NTEM guest manifest matches this ID tonight. Check the ID with the front desk, or report the hotel if it has guests but no manifest.');

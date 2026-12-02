@@ -3,11 +3,14 @@
 namespace App\Http\Requests\Emf\Field;
 
 use App\Http\Requests\Emf\EmfRequest;
+use App\Models\Emf\Manifest as EmfManifest;
+use App\Models\Manifest as RoadManifest;
+use Closure;
 
 class ReportRequest extends EmfRequest
 {
     /**
-     * @return array<string, array<int, string>>
+     * @return array<string, array<int, mixed>>
      */
     public function rules(): array
     {
@@ -16,7 +19,7 @@ class ReportRequest extends EmfRequest
             'severity' => ['required', 'in:low,medium,high,critical'],
             'title' => ['nullable', 'string', 'max:200'],
             'note' => ['nullable', 'string', 'max:4000'],
-            'manifestId' => ['nullable', 'string', 'exists:emf_manifests,id'],
+            'manifestId' => ['nullable', 'string', $this->manifestRule()],
             'location' => ['nullable', 'string', 'max:200'],
             'checkpoint' => ['nullable', 'string', 'max:200'],
             'place' => ['nullable', 'string', 'max:200'],
@@ -45,5 +48,24 @@ class ReportRequest extends EmfRequest
             'evidenceFiles' => ['sometimes', 'array'],
             'evidenceFiles.*' => ['file', 'max:10240'],
         ];
+    }
+
+    /**
+     * Accept both EMF manifest ids and `road_<id>` transport manifest ids.
+     */
+    private function manifestRule(): Closure
+    {
+        return function (string $attribute, mixed $value, Closure $fail): void {
+            $id = (string) $value;
+            $key = substr($id, 5);
+
+            $exists = str_starts_with($id, 'road_')
+                ? ctype_digit($key) && RoadManifest::query()->whereKey((int) $key)->exists()
+                : EmfManifest::query()->whereKey($id)->exists();
+
+            if (! $exists) {
+                $fail('The selected manifest id is invalid.');
+            }
+        };
     }
 }

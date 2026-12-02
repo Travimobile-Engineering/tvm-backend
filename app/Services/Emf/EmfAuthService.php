@@ -321,6 +321,7 @@ class EmfAuthService
             'theme' => $officer->theme,
             'stateCode' => $officer->state_code,
             'stateName' => $officer->state?->name,
+            'accountType' => $this->accountType($officer),
             'lgaId' => $officer->lga_id,
             'lgaName' => $officer->lga?->name,
             'dutyPoint' => $officer->dutyPoint ? [
@@ -370,9 +371,24 @@ class EmfAuthService
             'email' => $officer->email,
             'photoUrl' => $officer->photo_url,
             'status' => $officer->status,
+            'accountType' => $this->accountType($officer),
             'twoFactorEnabled' => $officer->two_factor_enabled,
             'biometricEnabled' => $officer->biometric_enabled,
         ];
+    }
+
+    /**
+     * The operational domain this account signs into: hotel or road.
+     */
+    private function accountType(Officer $officer): string
+    {
+        if ($officer->dutyPoint?->type === 'hotel') {
+            return 'hotel';
+        }
+
+        $unit = Str::lower($officer->unit.' '.($officer->division ?? ''));
+
+        return Str::contains($unit, 'hotel') ? 'hotel' : 'road';
     }
 
     private function guardAccountStatus(Officer $officer): void

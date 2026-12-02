@@ -7,6 +7,7 @@ use App\Models\Emf\FieldCheck;
 use App\Models\Emf\Manifest;
 use App\Models\Emf\Notification;
 use App\Models\Emf\Officer;
+use App\Models\Manifest as RoadManifest;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Str;
@@ -16,6 +17,8 @@ class EmfFieldHomeService
     public function __construct(
         private readonly EmfFieldPresenter $presenter,
         private readonly EmfFieldHotelService $hotels,
+        private readonly EmfFieldHotelManifestClient $hotelManifests,
+        private readonly EmfFieldManifestResolver $manifests,
     ) {}
 
     /**
@@ -69,37 +72,89 @@ class EmfFieldHomeService
     }
 
     /**
-     * @return array{found: bool, query: string, message: string, manifest?: array<string, mixed>, latestCheck?: array<string, mixed>|null}
+     * @return array{found: bool, query: string, message: string, manifest?: array<string, mixed>, latestCheck?: array<string, mixed>|null, messages?: array<string, string>}
      */
-    public function search(string $query, Officer $officer): array
+    public function search(string $query, Officer $officer, string $type): array
     {
         $query = trim($query);
+
+        if ($type === 'hotel') {
+            return $this->searchHotel($query, $officer);
+        }
+
+        return $this->searchTransport($query);
+    }
+
+    /**
+     * @return array{found: bool, query: string, message: string, manifest?: array<string, mixed>, latestCheck?: array<string, mixed>|null, messages?: array<string, string>}
+     */
+    private function searchTransport(string $query): array
+    {
         $normalized = Str::upper(preg_replace('/[^A-Za-z0-9]/', '', $query) ?? '');
 
-        $manifest = Manifest::query()
-            ->where('state_code', $officer->state_code)
-            ->where(function (Builder $builder) use ($query, $normalized): void {
-                $builder->where('manifest_number', $query)
-                    ->orWhere('vehicle_registration', $query)
-                    ->orWhereRaw("REPLACE(REPLACE(UPPER(vehicle_registration), ' ', ''), '-', '') = ?", [$normalized]);
-            })
+        $manifest = RoadManifest::query()
+            ->with([
+                'trip.vehicle.user',
+                'trip.departureRegion',
+                'trip.destinationRegion',
+                'trip.transitCompany',
+                'trip.tripBookings.tripBookingPassengers',
+            ])
+            ->whereHas('trip.vehicle', fn (Builder $builder) => $builder->whereRaw(
+                "REPLACE(REPLACE(UPPER(plate_no), ' ', ''), '-', '') = ?",
+                [$normalized],
+            ))
+            ->latest('id')
             ->first();
 
         if (! $manifest) {
-            $roadMessage = 'No NTEM manifest matches this plate today. No commercial bus carrying passengers without one is an offence.';
-            $hotelMessage = 'No NTEM guest manifest matches this ID tonight. Check the ID with the front desk, or report the hotel if it has guests but no manifest.';
+            return $this->notFound($query, 'transport');
+        }
 
+        return [
+            'found' => true,
+            'query' => $query,
+            'message' => 'Manifest found.',
+            'manifest' => $this->presenter->manifest($manifest, true, true),
+            'latestCheck' => null,
+        ];
+    }
+
+    /**
+     * @return array{found: bool, query: string, message: string, manifest?: array<string, mixed>, latestCheck?: array<string, mixed>|null, messages?: array<string, string>}
+     */
+    private function searchHotel(string $query, Officer $officer): array
+    {
+        $manifest = Manifest::query()
+            ->where('state_code', $officer->state_code)
+            ->where('mode', 'hospitality')
+            ->where('manifest_number', $query)
+            ->first();
+
+        if ($manifest) {
+            return $this->found($query, $manifest);
+        }
+
+        $hotelManifest = $this->hotelManifests->find($query, $officer);
+
+        if ($hotelManifest !== null) {
             return [
-                'found' => false,
+                'found' => true,
                 'query' => $query,
-                'message' => Str::startsWith(Str::upper($query), 'MNF-') ? $hotelMessage : $roadMessage,
-                'messages' => [
-                    'road' => $roadMessage,
-                    'hospitality' => $hotelMessage,
-                ],
+                'message' => 'Manifest found.',
+                'manifest' => $this->hotels->externalManifest($hotelManifest),
+                'latestCheck' => null,
             ];
         }
 
+        return $this->notFound($query, 'hotel');
+    }
+
+    /**
+     * @return array{found: bool, query: string, message: string, manifest: array<string, mixed>, latestCheck: array<string, mixed>|null}
+     */
+    private function found(string $query, Manifest $manifest): array
+    {
         $check = FieldCheck::query()->where('manifest_id', $manifest->id)->latest('started_at')->first();
 
         return [
@@ -112,15 +167,43 @@ class EmfFieldHomeService
     }
 
     /**
+     * @return array{found: bool, query: string, message: string, messages: array<string, string>}
+     */
+    private function notFound(string $query, string $type): array
+    {
+        $roadMessage = 'No NTEM manifest matches this plate today. No commercial bus carrying passengers without one is an offence.';
+        $hotelMessage = 'No NTEM guest manifest matches this ID tonight. Check the ID with the front desk, or report the hotel if it has guests but no manifest.';
+
+        return [
+            'found' => false,
+            'query' => $query,
+            'message' => $type === 'hotel' ? $hotelMessage : $roadMessage,
+            'messages' => [
+                'road' => $roadMessage,
+                'hospitality' => $hotelMessage,
+            ],
+        ];
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function upcoming(Officer $officer, ?string $manifestId = null): array
     {
         if ($manifestId !== null) {
-            $manifest = Manifest::query()->find($manifestId);
+            $manifest = $this->manifests->resolve($manifestId);
 
             if (! $manifest) {
                 return ['manifest' => null];
+            }
+
+            if ($manifest instanceof RoadManifest) {
+                return [
+                    'manifest' => [
+                        ...$this->presenter->manifest($manifest, true),
+                        'canStartCheck' => false,
+                    ],
+                ];
             }
 
             return [

@@ -271,6 +271,118 @@ class EmfFieldHotelService
     }
 
     /**
+     * Shape a hotel-management manifest into the field search contract.
+     *
+     * @param  array{manifest: array<string, mixed>, guests: list<array<string, mixed>>}  $payload
+     * @return array<string, mixed>
+     */
+    public function externalManifest(array $payload): array
+    {
+        $manifest = $payload['manifest'];
+        $guests = $payload['guests'];
+        $hotelName = (string) ($manifest['hotelName'] ?? '');
+        $address = $manifest['hotelAddress'] ?? null;
+        $category = $manifest['category'] ?? null;
+        $listed = (int) ($manifest['totalGuests'] ?? 0) ?: count($guests);
+
+        return [
+            'manifestId' => 'htl_'.($manifest['id'] ?? ''),
+            'manifestNumber' => $manifest['manifestNumber'] ?? null,
+            'mode' => 'hospitality',
+            'operator' => $hotelName,
+            'vehicleRegistration' => null,
+            'vehicleType' => null,
+            'propertyType' => $category,
+            'driverName' => null,
+            'route' => [
+                'origin' => $address,
+                'destination' => null,
+            ],
+            'property' => [
+                'hotelId' => self::hotelId($hotelName),
+                'name' => $hotelName,
+                'address' => $address,
+                'category' => $category,
+                'roomCount' => $listed,
+                'guestCount' => $listed,
+            ],
+            'seats' => $listed,
+            'passengerCount' => $listed,
+            'checkedCount' => 0,
+            'verdict' => 'unverified',
+            'arrivalStatus' => 'arrived',
+            'arrivalStatusLabel' => 'At checkpoint',
+            'departedAt' => null,
+            'expectedArrivalAt' => null,
+            'checkedAt' => null,
+            'clearanceReference' => null,
+            'dutyPoint' => null,
+            'counts' => [
+                'listed' => $listed,
+                'clearedAtBooking' => 0,
+                'flaggedAtBooking' => 0,
+            ],
+            'tracking' => [
+                'lastEvent' => null,
+                'events' => [],
+            ],
+            'passengers' => array_map(fn (array $guest): array => $this->externalGuest($guest), $guests),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $guest
+     * @return array<string, mixed>
+     */
+    private function externalGuest(array $guest): array
+    {
+        $name = (string) ($guest['fullName'] ?? '');
+        $room = $guest['room'] ?? null;
+
+        return [
+            'passengerId' => 'pax_htl_'.($guest['id'] ?? ''),
+            'seat' => $room,
+            'room' => $room,
+            'fullName' => $name,
+            'initials' => $this->initials($name),
+            'photoUrl' => null,
+            'age' => null,
+            'sex' => null,
+            'verdict' => 'unverified',
+            'status' => 'pending',
+            'ninMasked' => null,
+            'phoneMasked' => null,
+            'checkedAt' => null,
+            'checkInAt' => $guest['checkInAt'] ?? null,
+            'checkOutAt' => $guest['checkOutAt'] ?? null,
+            'actions' => ['confirm', 'flag', 'escalate', 'reveal'],
+            'identity' => [
+                'manifestRecord' => [
+                    'name' => $name,
+                    'dob' => null,
+                    'sex' => null,
+                    'phone' => null,
+                    'photoUrl' => null,
+                    'room' => $room,
+                ],
+                'ninRecord' => [
+                    'name' => $name,
+                    'dob' => null,
+                    'sex' => null,
+                    'phone' => null,
+                    'photoUrl' => null,
+                ],
+                'matches' => [
+                    'name' => true,
+                    'dob' => true,
+                    'sex' => true,
+                    'phone' => true,
+                ],
+            ],
+        ];
+    }
+
+    /**
      * @return Builder<Manifest>
      */
     private function baseQuery(Officer $officer): Builder

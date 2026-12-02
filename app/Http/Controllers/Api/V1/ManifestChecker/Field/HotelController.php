@@ -2,10 +2,13 @@
 
 namespace App\Http\Controllers\Api\V1\ManifestChecker\Field;
 
+use App\Exceptions\NpisApiException;
 use App\Http\Controllers\Api\V1\ManifestChecker\EmfApiController;
 use App\Models\Emf\FieldCheck;
-use App\Models\Emf\Manifest;
+use App\Models\Emf\Manifest as EmfManifest;
+use App\Models\Manifest as RoadManifest;
 use App\Services\Emf\Field\EmfFieldHotelService;
+use App\Services\Emf\Field\EmfFieldManifestResolver;
 use App\Services\Emf\Field\EmfFieldPresenter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -15,6 +18,7 @@ class HotelController extends EmfApiController
     public function __construct(
         private readonly EmfFieldHotelService $hotels,
         private readonly EmfFieldPresenter $presenter,
+        private readonly EmfFieldManifestResolver $manifests,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -59,43 +63,83 @@ class HotelController extends EmfApiController
         ), 'Hotel manifest calendar.');
     }
 
-    public function manifest(Request $request, Manifest $manifest): JsonResponse
+    public function manifest(Request $request, string $manifest): JsonResponse
     {
         $officer = $this->officer($request);
-        $this->guardState($manifest->state_code, $officer);
-        $check = FieldCheck::query()->where('manifest_id', $manifest->id)->latest('started_at')->first();
+        $resolved = $this->manifests->resolve($manifest);
+
+        if (! $resolved) {
+            throw NpisApiException::make(404, 'NOT_FOUND', 'Manifest not found.');
+        }
+
+        if ($resolved instanceof RoadManifest) {
+            return $this->success([
+                ...$this->presenter->manifest($resolved, true, true),
+                'summary' => null,
+                'latestCheck' => null,
+                'actions' => ['search_passengers', 'report_incident', 'escalate'],
+            ], 'Manifest detail.');
+        }
+
+        $this->guardState($resolved->state_code, $officer);
+        $check = FieldCheck::query()->where('manifest_id', $resolved->id)->latest('started_at')->first();
 
         return $this->success([
-            ...$this->presenter->manifest($manifest, true, true),
-            'summary' => $this->hotels->manifestSummary($manifest),
+            ...$this->presenter->manifest($resolved, true, true),
+            'summary' => $this->hotels->manifestSummary($resolved),
             'latestCheck' => $check ? $this->presenter->check($check) : null,
-            'actions' => $manifest->mode === 'hospitality'
+            'actions' => $resolved->mode === 'hospitality'
                 ? ['start_check', 'search_guests', 'report_incident', 'escalate']
                 : ['start_check', 'search_passengers', 'report_incident', 'escalate'],
         ], 'Manifest detail.');
     }
 
-    public function passengers(Request $request, Manifest $manifest): JsonResponse
+    public function passengers(Request $request, string $manifest): JsonResponse
     {
-        $this->guardState($manifest->state_code, $this->officer($request));
+        $resolved = $this->manifests->resolve($manifest);
+
+        if (! $resolved) {
+            throw NpisApiException::make(404, 'NOT_FOUND', 'Manifest not found.');
+        }
+
+        if ($resolved instanceof RoadManifest) {
+            $passengers = $this->presenter->passengers($resolved);
+
+            return $this->success([
+                'manifest' => $this->presenter->manifest($resolved),
+                'data' => $passengers,
+                'counts' => [
+                    'all' => count($passengers),
+                    'needAction' => 0,
+                ],
+            ], 'Manifest passengers.');
+        }
+
+        $this->guardState($resolved->state_code, $this->officer($request));
 
         return $this->success([
-            'manifest' => $this->presenter->manifest($manifest),
-            'data' => $this->presenter->passengers($manifest),
+            'manifest' => $this->presenter->manifest($resolved),
+            'data' => $this->presenter->passengers($resolved),
             'counts' => [
-                'all' => $manifest->passengers()->count(),
-                'needAction' => $manifest->passengers()->whereIn('verdict', ['flagged', 'mismatch', 'unverified'])->count(),
+                'all' => $resolved->passengers()->count(),
+                'needAction' => $resolved->passengers()->whereIn('verdict', ['flagged', 'mismatch', 'unverified'])->count(),
             ],
         ], 'Manifest passengers.');
     }
 
-    public function guests(Request $request, Manifest $manifest): JsonResponse
+    public function guests(Request $request, string $manifest): JsonResponse
     {
         $filters = $request->validate([
             'tab' => ['sometimes', 'in:all,need_action,verified'],
             'search' => ['sometimes', 'string', 'max:120'],
         ]);
 
-        return $this->success($this->hotels->guests($this->officer($request), $manifest, $filters), 'Guest list.');
+        $resolved = $this->manifests->resolve($manifest);
+
+        if (! $resolved instanceof EmfManifest) {
+            throw NpisApiException::make(404, 'NOT_FOUND', 'Guest lists are only available for hotel manifests.');
+        }
+
+        return $this->success($this->hotels->guests($this->officer($request), $resolved, $filters), 'Guest list.');
     }
 }

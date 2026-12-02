@@ -9,11 +9,15 @@ use App\Models\Emf\Incident;
 use App\Models\Emf\Manifest;
 use App\Models\Emf\Officer;
 use App\Models\Emf\WatchlistEntry;
+use App\Services\Emf\Field\EmfFieldHotelManifestClient;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
 
 class EmfDashboardService
 {
+    public function __construct(private readonly EmfFieldHotelManifestClient $hotelManifests) {}
+
     /**
      * @param  array<string, mixed>  $filters
      * @return array<string, mixed>
@@ -111,6 +115,21 @@ class EmfDashboardService
                 'subtitle' => $m->operator.' · '.$m->route_origin.' → '.$m->route_destination,
                 'verdict' => $m->verdict,
             ])->all();
+
+        if (Str::startsWith(Str::upper($term), 'MNF-')) {
+            $hotel = $this->hotelManifests->find($term, $officer);
+
+            if ($hotel !== null) {
+                $record = $hotel['manifest'];
+                $manifests[] = [
+                    'type' => 'manifest',
+                    'id' => 'htl_'.($record['id'] ?? ''),
+                    'title' => $record['manifestNumber'] ?? $term,
+                    'subtitle' => trim(($record['hotelName'] ?? '').' · '.($record['hotelAddress'] ?? ''), ' ·'),
+                    'verdict' => 'unverified',
+                ];
+            }
+        }
 
         $watchlist = WatchlistEntry::query()
             ->where(fn (Builder $q) => $q->where('full_name', 'like', $like)->orWhere('nin', 'like', $like)->orWhere('phone', 'like', $like)->orWhere('plate_number', 'like', $like))
