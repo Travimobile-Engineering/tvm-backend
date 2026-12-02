@@ -3,6 +3,7 @@
 namespace App\Services\Emf;
 
 use App\Exceptions\NpisApiException;
+use App\Models\Emf\EmfRole;
 use App\Models\Emf\Officer;
 use App\Models\Emf\OfficerSession;
 use Illuminate\Http\Request;
@@ -22,7 +23,10 @@ class EmfOfficerProvisioningService
      */
     public function create(array $payload, Officer $actor, Request $request): array
     {
-        $roles = array_keys((array) config('emf.roles', []));
+        $roles = array_values(array_unique(array_merge(
+            array_keys((array) config('emf.roles', [])),
+            EmfRole::query()->pluck('role_key')->all(),
+        )));
         $role = (string) $payload['role'];
 
         if (! in_array($role, $roles, true)) {
@@ -178,6 +182,22 @@ class EmfOfficerProvisioningService
             'temporaryPassword' => $temporaryPassword,
             'temporaryPasswordExpiresAt' => $officer->temporary_password_expires_at?->toIso8601String(),
             'mustChangePassword' => $officer->must_change_password,
+            'permissions' => $officer->permissions(),
+            'roleLabel' => $officer->roleLabel(),
+            'accountSetup' => [
+                'signInMethod' => 'email_password',
+                'email' => $officer->email,
+                'accountStatus' => $officer->status,
+                'statusLabel' => match ($officer->status) {
+                    'pending_activation' => 'Invited',
+                    'on_duty', 'off_duty' => 'Active',
+                    'suspended' => 'Suspended',
+                    'deactivated' => 'Deactivated',
+                    default => $officer->status,
+                },
+                'invitationRequired' => $rawToken !== null,
+                'activatedAt' => $officer->activated_at?->toIso8601String(),
+            ],
         ];
     }
 

@@ -180,9 +180,24 @@ class Officer extends Model
      */
     public function permissions(): array
     {
-        $role = $this->role;
+        $role = EmfRole::query()->where('role_key', $this->role)->first();
 
-        return (array) config("emf.roles.{$role}.permissions", []);
+        if ($role) {
+            return array_values($role->permissions ?? []);
+        }
+
+        return (array) config("emf.roles.{$this->role}.permissions", []);
+    }
+
+    public function roleLabel(): string
+    {
+        $role = EmfRole::query()->where('role_key', $this->role)->first();
+
+        if ($role instanceof EmfRole) {
+            return $role->name;
+        }
+
+        return (string) config("emf.roles.{$this->role}.label", $this->role);
     }
 
     public function hasPermission(string $permission): bool

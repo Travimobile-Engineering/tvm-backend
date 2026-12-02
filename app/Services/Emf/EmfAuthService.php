@@ -309,7 +309,7 @@ class EmfAuthService
             'phone' => $officer->phone,
             'unit' => $officer->unit,
             'role' => $officer->role,
-            'roleLabel' => (string) config("emf.roles.{$officer->role}.label", $officer->role),
+            'roleLabel' => $officer->roleLabel(),
             'status' => $officer->status,
             'language' => $officer->language,
             'photoUrl' => $officer->photo_url,

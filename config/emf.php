@@ -4,8 +4,18 @@ return [
     'session_ttl' => 28800, // eight hours
 
     'roles' => [
+        'national_overseer' => [
+            'label' => 'National / HQ Overseer',
+            'category' => 'Oversight',
+            'permissions' => [
+                'dashboard:read', 'alerts:read', 'manifests:read', 'watchlist:read',
+                'incidents:read', 'cases:read', 'officers:read', 'analytics:read',
+                'audit:read', 'exports:create',
+            ],
+        ],
         'state_commander' => [
             'label' => 'State Commander',
+            'category' => 'Command',
             'permissions' => [
                 'dashboard:read', 'alerts:read', 'alerts:respond', 'manifests:read', 'manifests:check',
                 'watchlist:read', 'watchlist:manage', 'incidents:read', 'incidents:manage',
@@ -14,30 +24,69 @@ return [
                 'exports:create',
             ],
         ],
+        'area_commander' => [
+            'label' => 'Area / Divisional Commander',
+            'category' => 'Command',
+            'permissions' => [
+                'dashboard:read', 'alerts:read', 'alerts:respond', 'manifests:read', 'manifests:check',
+                'watchlist:read', 'incidents:read', 'incidents:manage', 'cases:read', 'cases:manage',
+                'officers:read', 'officers:manage', 'duty:read', 'duty:manage', 'analytics:read',
+                'audit:read', 'exports:create',
+            ],
+        ],
         'ops_officer' => [
-            'label' => 'Ops Officer',
+            'label' => 'Operations Room Analyst',
+            'category' => 'Operations',
             'permissions' => [
                 'dashboard:read', 'alerts:read', 'alerts:respond', 'manifests:read', 'manifests:check',
                 'watchlist:read', 'incidents:read', 'incidents:manage', 'cases:read', 'cases:manage',
                 'officers:read', 'duty:read', 'analytics:read', 'exports:create',
             ],
         ],
+        'duty_point_supervisor' => [
+            'label' => 'Duty Point Supervisor',
+            'category' => 'Operations',
+            'permissions' => [
+                'dashboard:read', 'alerts:read', 'alerts:respond', 'manifests:read', 'manifests:check',
+                'watchlist:read', 'incidents:read', 'incidents:manage', 'cases:read', 'officers:read',
+                'duty:read',
+            ],
+        ],
         'duty_officer' => [
-            'label' => 'Duty Officer',
+            'label' => 'Field Officer',
+            'category' => 'Operations',
             'permissions' => [
                 'dashboard:read', 'alerts:read', 'alerts:respond', 'manifests:read', 'manifests:check',
                 'watchlist:read', 'incidents:read', 'incidents:manage', 'cases:read', 'duty:read',
             ],
         ],
         'analyst' => [
-            'label' => 'Analyst',
+            'label' => 'Intelligence Analyst',
+            'category' => 'Oversight',
             'permissions' => [
                 'dashboard:read', 'manifests:read', 'watchlist:read', 'incidents:read',
                 'cases:read', 'analytics:read', 'audit:read', 'exports:create',
             ],
         ],
+        'interagency_liaison' => [
+            'label' => 'Inter-agency Liaison',
+            'category' => 'Oversight',
+            'permissions' => [
+                'dashboard:read', 'manifests:read', 'watchlist:read', 'incidents:read',
+                'cases:read', 'analytics:read',
+            ],
+        ],
+        'auditor' => [
+            'label' => 'Auditor / Inspector General',
+            'category' => 'Oversight',
+            'permissions' => [
+                'dashboard:read', 'manifests:read', 'watchlist:read', 'incidents:read',
+                'cases:read', 'officers:read', 'analytics:read', 'audit:read', 'exports:create',
+            ],
+        ],
         'admin' => [
-            'label' => 'System Admin',
+            'label' => 'System Administrator',
+            'category' => 'System',
             'permissions' => [
                 'dashboard:read', 'alerts:read', 'alerts:respond', 'manifests:read', 'manifests:check',
                 'watchlist:read', 'watchlist:manage', 'incidents:read', 'incidents:manage',
