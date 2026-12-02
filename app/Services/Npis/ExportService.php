@@ -80,7 +80,12 @@ class ExportService
             'expires_at' => now()->addSeconds((int) config('npis.exports.url_ttl', 900)),
         ]);
 
-        GenerateExportJob::dispatch($export->id)->afterCommit();
+        // Export synchronously so the organizer receives a ready download
+        // link in the same response. The job remains available for manual
+        // retries, but no queue worker is required for this flow.
+        $job = new GenerateExportJob($export->id);
+        app()->call($job->handle(...));
+        $export->refresh();
 
         $this->audit->record(
             $admin,

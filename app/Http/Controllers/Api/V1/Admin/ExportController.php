@@ -22,8 +22,8 @@ class ExportController extends NpisApiController
                 (array) ($request->validated('filters') ?? []),
                 $request->validated('fields'),
             ),
-            'Export created successfully',
-            202
+            'Export ready for download',
+            200
         );
     }
 
