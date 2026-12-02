@@ -4,10 +4,25 @@ namespace App\Models;
 
 use App\Enum\TripStatus;
 use App\Models\Vehicle\Vehicle;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
+/**
+ * @property string $uuid
+ * @property string|null $from
+ * @property string|null $to
+ * @property-read User|null $user
+ * @property-read Vehicle|null $vehicle
+ * @property-read User|null $agent
+ * @property-read Collection<int, TripBooking> $tripBookings
+ * @property-read RouteSubregion|null $departureRegion
+ * @property-read RouteSubregion|null $destinationRegion
+ * @property-read TransitCompany|null $transitCompany
+ */
 class Trip extends Model
 {
     use HasFactory;
@@ -77,7 +92,10 @@ class Trip extends Model
         return $this->belongsTo(User::class);
     }
 
-    public function vehicle()
+    /**
+     * @return BelongsTo<Vehicle, $this>
+     */
+    public function vehicle(): BelongsTo
     {
         return $this->belongsTo(Vehicle::class, 'vehicle_id');
     }
@@ -87,22 +105,34 @@ class Trip extends Model
         return $this->belongsTo(User::class, 'agent_id');
     }
 
-    public function tripBookings()
+    /**
+     * @return HasMany<TripBooking, $this>
+     */
+    public function tripBookings(): HasMany
     {
         return $this->hasMany(TripBooking::class, 'trip_id');
     }
 
+    /**
+     * @return HasOne<Manifest, $this>
+     */
     public function manifest(): HasOne
     {
         return $this->hasOne(Manifest::class, 'trip_id');
     }
 
-    public function departureRegion()
+    /**
+     * @return BelongsTo<RouteSubregion, $this>
+     */
+    public function departureRegion(): BelongsTo
     {
         return $this->belongsTo(RouteSubregion::class, 'departure');
     }
 
-    public function destinationRegion()
+    /**
+     * @return BelongsTo<RouteSubregion, $this>
+     */
+    public function destinationRegion(): BelongsTo
     {
         return $this->belongsTo(RouteSubregion::class, 'destination');
     }
@@ -112,7 +142,10 @@ class Trip extends Model
         return $this->hasMany(PaymentLog::class, 'trip_id');
     }
 
-    public function transitCompany()
+    /**
+     * @return BelongsTo<TransitCompany, $this>
+     */
+    public function transitCompany(): BelongsTo
     {
         return $this->belongsTo(TransitCompany::class);
     }

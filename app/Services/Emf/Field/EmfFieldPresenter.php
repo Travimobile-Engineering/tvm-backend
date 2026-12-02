@@ -9,6 +9,7 @@ use App\Models\Emf\Manifest as EmfManifest;
 use App\Models\Emf\ManifestPassenger;
 use App\Models\Manifest as RoadManifest;
 use App\Models\TripBookingPassenger;
+use App\Models\User;
 use Illuminate\Support\Str;
 
 class EmfFieldPresenter
@@ -474,24 +475,24 @@ class EmfFieldPresenter
     private function roadManifest(RoadManifest $manifest, bool $includeTracking, bool $includePassengers): array
     {
         $trip = $manifest->trip;
-        $vehicle = $trip?->vehicle;
+        $vehicle = $trip->vehicle;
         $passengers = $this->roadPassengers($manifest);
 
         $data = [
             'manifestId' => 'road_'.$manifest->id,
-            'manifestNumber' => $trip?->uuid,
+            'manifestNumber' => $trip->uuid,
             'mode' => 'road',
-            'operator' => $trip?->transitCompany?->name ?? $vehicle?->name,
-            'vehicleRegistration' => $vehicle?->plate_no,
-            'vehicleType' => $vehicle?->name ?? $vehicle?->type,
+            'operator' => $trip->transitCompany->name ?? $vehicle->name,
+            'vehicleRegistration' => $vehicle->plate_no,
+            'vehicleType' => $vehicle->name ?? $vehicle->type,
             'propertyType' => null,
-            'driverName' => $this->driverName($vehicle?->user),
+            'driverName' => $this->driverName($vehicle->user),
             'route' => [
-                'origin' => $trip?->from ?? $trip?->departureRegion?->name,
-                'destination' => $trip?->to ?? $trip?->destinationRegion?->name,
+                'origin' => $trip->from ?? $trip->departureRegion->name,
+                'destination' => $trip->to ?? $trip->destinationRegion->name,
             ],
             'property' => null,
-            'seats' => $vehicle?->capacity,
+            'seats' => $vehicle->capacity,
             'passengerCount' => count($passengers),
             'checkedCount' => 0,
             'verdict' => 'unverified',
@@ -525,7 +526,7 @@ class EmfFieldPresenter
      */
     private function roadPassengers(RoadManifest $manifest): array
     {
-        $passengers = $manifest->trip?->tripBookings?->flatMap(
+        $passengers = $manifest->trip->tripBookings->flatMap(
             fn ($booking) => $booking->tripBookingPassengers
         ) ?? collect();
 
@@ -586,9 +587,11 @@ class EmfFieldPresenter
         ];
     }
 
-    private function driverName(mixed $driver): ?string
+    private function driverName(?User $driver): ?string
     {
-        $name = trim(($driver?->first_name ?? '').' '.($driver?->last_name ?? ''));
+        $firstName = $driver?->first_name;
+        $lastName = $driver?->last_name;
+        $name = trim(($firstName ?? '').' '.($lastName ?? ''));
 
         return $name === '' ? null : $name;
     }

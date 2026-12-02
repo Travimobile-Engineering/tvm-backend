@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Notifications\Notifiable;
 
 class TripBooking extends Model
@@ -69,7 +70,10 @@ class TripBooking extends Model
         return $this->belongsTo(PaymentLog::class, 'payment_log_id');
     }
 
-    public function tripBookingPassengers()
+    /**
+     * @return HasMany<TripBookingPassenger, $this>
+     */
+    public function tripBookingPassengers(): HasMany
     {
         return $this->hasMany(TripBookingPassenger::class);
     }

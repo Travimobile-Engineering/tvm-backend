@@ -3,7 +3,13 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
+/**
+ * @property int $trip_id
+ * @property string|null $status
+ * @property-read Trip $trip
+ */
 class Manifest extends Model
 {
     protected $fillable = [
@@ -11,7 +17,7 @@ class Manifest extends Model
         'status',
     ];
 
-    public function trip()
+    public function trip(): BelongsTo
     {
         return $this->belongsTo(Trip::class);
     }
