@@ -36,27 +36,42 @@ class EmfFieldPresenter
             default => 'Not arrived yet',
         };
 
+        $vehicleType = $manifest->vehicle_type;
+
+        if ($vehicleType === null && $manifest->mode === 'road') {
+            $vehicleType = $manifest->operator;
+        }
+
+        $property = null;
+
+        if ($manifest->mode === 'hospitality') {
+            $roomCount = $manifest->seats ?: $passengers->count();
+            $guestCount = $manifest->passenger_count ?: $passengers->count();
+
+            $property = [
+                'hotelId' => EmfFieldHotelService::hotelId($manifest->operator),
+                'name' => $manifest->operator,
+                'address' => $manifest->route_origin,
+                'category' => $manifest->property_type,
+                'roomCount' => $roomCount,
+                'guestCount' => $guestCount,
+            ];
+        }
+
         $data = [
             'manifestId' => $manifest->id,
             'manifestNumber' => $manifest->manifest_number,
             'mode' => $manifest->mode,
             'operator' => $manifest->operator,
             'vehicleRegistration' => $manifest->vehicle_registration,
-            'vehicleType' => $manifest->vehicle_type ?? ($manifest->mode === 'road' ? $manifest->operator : null),
+            'vehicleType' => $vehicleType,
             'propertyType' => $manifest->property_type,
             'driverName' => $manifest->driver_name,
             'route' => [
                 'origin' => $manifest->route_origin,
                 'destination' => $manifest->route_destination,
             ],
-            'property' => $manifest->mode === 'hospitality' ? [
-                'hotelId' => EmfFieldHotelService::hotelId($manifest->operator),
-                'name' => $manifest->operator,
-                'address' => $manifest->route_origin,
-                'category' => $manifest->property_type,
-                'roomCount' => $manifest->seats ?: $passengers->count(),
-                'guestCount' => $manifest->passenger_count ?: $passengers->count(),
-            ] : null,
+            'property' => $property,
             'seats' => $manifest->seats,
             'passengerCount' => $manifest->passenger_count,
             'checkedCount' => $manifest->checked_count,
@@ -192,6 +207,15 @@ class EmfFieldPresenter
         $check->loadMissing(['manifest', 'officer', 'seats', 'incident']);
         $counts = $this->counts($check);
 
+        $checkManifest = $check->manifest;
+        $manifestPayload = null;
+
+        if ($checkManifest) {
+            $manifestPayload = $this->manifest($checkManifest, true);
+        } elseif (is_array($check->metadata['manifest'] ?? null)) {
+            $manifestPayload = $check->metadata['manifest'];
+        }
+
         return [
             'checkId' => $check->id,
             'checkReference' => $check->check_reference,
@@ -214,7 +238,7 @@ class EmfFieldPresenter
             ],
             'counts' => $counts,
             'progress' => $this->progress($counts),
-            'manifest' => $check->manifest ? $this->manifest($check->manifest, true) : null,
+            'manifest' => $manifestPayload,
             'officer' => $check->officer ? [
                 'officerId' => $check->officer->id,
                 'fullName' => $check->officer->full_name,
@@ -445,10 +469,10 @@ class EmfFieldPresenter
             'photoUrl' => $snapshot['photoUrl'] ?? null,
             'confidence' => $snapshot['confidence'] ?? null,
             'age' => null,
-            'room' => $seat->seat,
-            'checkInAt' => null,
-            'checkOutAt' => null,
-            'verifiedAt' => null,
+            'room' => $snapshot['room'] ?? $seat->seat,
+            'checkInAt' => $snapshot['checkInAt'] ?? null,
+            'checkOutAt' => $snapshot['checkOutAt'] ?? null,
+            'verifiedAt' => $snapshot['verifiedAt'] ?? null,
             'record' => [],
         ];
     }

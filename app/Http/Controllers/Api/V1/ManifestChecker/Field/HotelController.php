@@ -70,11 +70,17 @@ class HotelController extends EmfApiController
         $officer = $this->officer($request);
 
         if (str_starts_with($manifest, 'htl_')) {
+            $check = FieldCheck::query()
+                ->where('manifest_id', $manifest)
+                ->whereNull('manifest_type')
+                ->latest('started_at')
+                ->first();
+
             return $this->success([
                 ...$this->hotels->externalManifest($this->hotelManifestPayload($manifest)),
                 'summary' => null,
-                'latestCheck' => null,
-                'actions' => ['search_guests', 'report_incident', 'escalate'],
+                'latestCheck' => $check ? $this->presenter->check($check) : null,
+                'actions' => ['start_check', 'search_guests', 'report_incident', 'escalate'],
             ], 'Manifest detail.');
         }
 
@@ -169,6 +175,11 @@ class HotelController extends EmfApiController
         if (str_starts_with($manifest, 'htl_')) {
             $external = $this->hotels->externalManifest($this->hotelManifestPayload($manifest));
             $guests = $external['passengers'];
+            $check = FieldCheck::query()
+                ->where('manifest_id', $manifest)
+                ->whereNull('manifest_type')
+                ->latest('started_at')
+                ->first();
 
             return $this->success([
                 'manifest' => $external,
@@ -179,6 +190,7 @@ class HotelController extends EmfApiController
                     'verified' => 0,
                     'pending' => count($guests),
                 ],
+                'latestCheck' => $check ? $this->presenter->check($check) : null,
                 'data' => $guests,
             ], 'Guest list.');
         }

@@ -431,6 +431,72 @@ class EmfFieldWorkflowTest extends EmfApiTestCase
             ->assertJsonPath('data.counts.all', 3);
     }
 
+    public function test_external_hotel_guest_check_can_be_started_and_acted_on(): void
+    {
+        config()->set('services.hotel_management.url', 'http://hotel-management.test/api');
+
+        Http::fake([
+            'hotel-management.test/api/hotel/internal/manifests/146*' => Http::response([
+                'status' => true,
+                'message' => 'Manifest found',
+                'data' => [
+                    'manifest' => [
+                        'id' => 146,
+                        'manifestNumber' => 'MNF-241126-001',
+                        'hotelName' => 'Halijomak Apartments',
+                        'hotelAddress' => 'Plot 818 rosemary Onoja crescent, jabi, Abuja',
+                        'category' => '3',
+                        'totalGuests' => 3,
+                    ],
+                    'guests' => [
+                        ['id' => 333, 'fullName' => 'Ezege Obi', 'room' => 'Moonshine', 'checkInAt' => '2026-11-21', 'checkOutAt' => '2026-11-25'],
+                        ['id' => 334, 'fullName' => 'Goodness Obi', 'room' => 'One bedroom', 'checkInAt' => '2026-11-22', 'checkOutAt' => '2026-11-25'],
+                        ['id' => 335, 'fullName' => 'Olalekan Anjolaiya', 'room' => 'Ascension', 'checkInAt' => '2026-11-23', 'checkOutAt' => '2026-11-25'],
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        $check = $this->postJson('/api/v1/manifest-checker/field/manifests/htl_146/checks')
+            ->assertCreated()
+            ->assertJsonPath('data.manifest.manifestId', 'htl_146')
+            ->assertJsonCount(3, 'data.seats')
+            ->json('data');
+
+        $this->assertStringStartsWith('fchk_', $check['checkId']);
+        $checkId = $check['checkId'];
+
+        $this->getJson('/api/v1/manifest-checker/field/manifests/htl_146')
+            ->assertOk()
+            ->assertJsonPath('data.latestCheck.checkId', $checkId);
+
+        $this->getJson('/api/v1/manifest-checker/field/manifests/htl_146/guests?tab=all')
+            ->assertOk()
+            ->assertJsonPath('data.latestCheck.checkId', $checkId);
+
+        $this->postJson('/api/v1/manifest-checker/field/checks/'.$checkId.'/seats/pax_htl_333/confirm')
+            ->assertOk()
+            ->assertJsonPath('data.seat.status', 'present');
+
+        $this->postJson('/api/v1/manifest-checker/field/checks/'.$checkId.'/seats/pax_htl_334/flag', [
+            'reason' => 'name_mismatch',
+            'note' => 'Name does not match the booking.',
+        ])->assertOk()
+            ->assertJsonPath('data.seat.status', 'mismatch');
+
+        $this->postJson('/api/v1/manifest-checker/field/checks/'.$checkId.'/seats/pax_htl_335/escalate', [
+            'category' => 'suspected_impersonation',
+            'actionTaken' => 'subject_isolated',
+            'note' => 'Guest could not produce identification.',
+        ])->assertOk()
+            ->assertJsonPath('data.check.status', 'on_hold');
+
+        $this->postJson('/api/v1/manifest-checker/field/checks/'.$checkId.'/seats/pax_htl_333/reveal', [
+            'fields' => ['nin', 'phone'],
+            'reason' => 'Cross-check against NIN record.',
+        ])->assertOk();
+    }
+
     public function test_report_meta_exposes_all_road_categories_and_hotel_workflows(): void
     {
         $meta = $this->getJson('/api/v1/manifest-checker/field/reports/meta')

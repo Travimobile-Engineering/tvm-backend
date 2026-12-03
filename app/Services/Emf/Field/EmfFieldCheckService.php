@@ -102,6 +102,86 @@ class EmfFieldCheckService
     }
 
     /**
+     * Start a check for a hotel manifest that lives in the hotel-management
+     * service, using the field-shaped manifest payload as the snapshot.
+     *
+     * @param  array<string, mixed>  $manifest
+     */
+    public function startHotel(string $manifestKey, array $manifest, Officer $officer, Request $request): FieldCheck
+    {
+        return DB::transaction(function () use ($manifestKey, $manifest, $officer, $request): FieldCheck {
+            $existing = FieldCheck::query()
+                ->where('manifest_id', $manifestKey)
+                ->whereNull('manifest_type')
+                ->whereIn('status', ['in_progress', 'ready', 'on_hold'])
+                ->latest('started_at')
+                ->first();
+
+            if ($existing) {
+                if ($existing->officer_id !== $officer->id) {
+                    throw NpisApiException::make(409, 'CHECK_IN_PROGRESS', 'Another officer is already checking this manifest.');
+                }
+
+                return $existing->load(['manifest', 'officer', 'seats.passenger', 'incident']);
+            }
+
+            $guests = is_array($manifest['passengers'] ?? null) ? $manifest['passengers'] : [];
+
+            $check = FieldCheck::create([
+                'id' => 'fchk_'.Str::lower((string) Str::ulid()),
+                'check_reference' => $this->reference('CHK'),
+                'manifest_id' => $manifestKey,
+                'manifest_type' => null,
+                'officer_id' => $officer->id,
+                'duty_point_id' => $officer->duty_point_id,
+                'status' => 'in_progress',
+                'started_at' => now(),
+                'listed_count' => count($guests),
+                'metadata' => [
+                    'source' => 'field_app',
+                    'manifestSource' => 'hotel_management',
+                    'manifest' => $manifest,
+                ],
+            ]);
+
+            foreach ($guests as $guest) {
+                if (! is_array($guest)) {
+                    continue;
+                }
+
+                $room = $guest['room'] ?? $guest['seat'] ?? null;
+
+                FieldCheckSeat::create([
+                    'id' => 'fseat_'.Str::lower((string) Str::ulid()),
+                    'field_check_id' => $check->id,
+                    'manifest_passenger_id' => (string) ($guest['passengerId'] ?? ''),
+                    'passenger_type' => null,
+                    'seat' => $room,
+                    'status' => 'pending',
+                    'reason' => null,
+                    'identity_snapshot' => [
+                        'name' => $guest['fullName'] ?? null,
+                        'sex' => $guest['sex'] ?? null,
+                        'dob' => null,
+                        'phone' => null,
+                        'nin' => null,
+                        'photoUrl' => $guest['photoUrl'] ?? null,
+                        'confidence' => null,
+                        'room' => $room,
+                        'checkInAt' => $guest['checkInAt'] ?? null,
+                        'checkOutAt' => $guest['checkOutAt'] ?? null,
+                    ],
+                ]);
+            }
+
+            $this->refreshCounts($check);
+            $this->audit->record($officer, 'field.check_started', 'field_check', $check->id, 'Started check '.$check->check_reference.' for '.((string) ($manifest['manifestNumber'] ?? $manifestKey)), 'done', [], $request);
+
+            return $check->fresh(['manifest', 'officer', 'seats.passenger', 'incident']);
+        });
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function show(FieldCheck $check): array
