@@ -4,10 +4,10 @@ namespace App\Http\Controllers\Api\V1\ManifestChecker;
 
 use App\Models\Emf\Alert;
 use App\Services\Emf\EmfAlertService;
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
-use Illuminate\Support\Carbon;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AlertStreamController extends EmfApiController
@@ -55,9 +55,15 @@ class AlertStreamController extends EmfApiController
         $alerts = $this->changedAlerts($stateCode, $cursor);
 
         foreach ($alerts as $alert) {
+            $updatedAt = $alert->updated_at;
+
+            if ($updatedAt === null) {
+                continue;
+            }
+
             $this->emit($this->eventName($alert), $this->payload($alert));
 
-            $cursor = ['time' => $alert->updated_at, 'id' => $alert->id];
+            $cursor = ['time' => $updatedAt, 'id' => $alert->id];
         }
 
         if ($alerts->isEmpty()) {
@@ -116,8 +122,8 @@ class AlertStreamController extends EmfApiController
      */
     private function payload(Alert $alert): array
     {
-        $latitude = $alert->latitude ?? $alert->dutyPoint?->latitude;
-        $longitude = $alert->longitude ?? $alert->dutyPoint?->longitude;
+        $latitude = $alert->latitude ?? data_get($alert, 'dutyPoint.latitude');
+        $longitude = $alert->longitude ?? data_get($alert, 'dutyPoint.longitude');
 
         return [
             'alertId' => $alert->id,

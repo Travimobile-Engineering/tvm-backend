@@ -44,6 +44,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property-read Manifest|null $manifest
+ * @property-read DutyPoint|null $dutyPoint
  * @property-read WatchlistEntry|null $watchlistEntry
  * @property-read Collection<int, AlertAction> $actions
  * @property-read Incident|null $incident
@@ -71,6 +72,14 @@ class Alert extends Model
     public function manifest(): BelongsTo
     {
         return $this->belongsTo(Manifest::class, 'manifest_id');
+    }
+
+    /**
+     * @return BelongsTo<DutyPoint, $this>
+     */
+    public function dutyPoint(): BelongsTo
+    {
+        return $this->belongsTo(DutyPoint::class, 'duty_point_id');
     }
 
     /**

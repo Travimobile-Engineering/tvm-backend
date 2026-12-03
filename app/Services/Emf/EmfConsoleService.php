@@ -21,18 +21,20 @@ class EmfConsoleService
      */
     public function bootstrap(Officer $officer): array
     {
-        $officer->loadMissing(['state', 'lga', 'dutyPoint']);
+        $officer->loadMissing(['state', 'lga']);
 
         $stateCode = (string) $officer->state_code;
         $bounds = $this->stateBounds($stateCode);
-        $dutyPoint = $officer->dutyPoint;
+        $dutyPoint = $officer->dutyPoint()->first();
 
         $center = null;
+        $dutyPointLatitude = data_get($dutyPoint, 'latitude');
+        $dutyPointLongitude = data_get($dutyPoint, 'longitude');
 
-        if ($dutyPoint?->latitude !== null && $dutyPoint?->longitude !== null) {
+        if ($dutyPointLatitude !== null && $dutyPointLongitude !== null) {
             $center = [
-                'latitude' => (float) $dutyPoint->latitude,
-                'longitude' => (float) $dutyPoint->longitude,
+                'latitude' => (float) $dutyPointLatitude,
+                'longitude' => (float) $dutyPointLongitude,
             ];
         } elseif ($bounds !== null) {
             $center = [
@@ -54,7 +56,7 @@ class EmfConsoleService
                 'stateName' => $officer->state?->name,
                 'lgaName' => $officer->lga?->name,
                 'dutyPointId' => $officer->duty_point_id,
-                'dutyPointName' => $dutyPoint?->name,
+                'dutyPointName' => data_get($dutyPoint, 'name'),
             ],
             'scope' => [
                 'stateCode' => $officer->state_code,
@@ -267,7 +269,7 @@ class EmfConsoleService
                 'duty_point',
                 $point->id,
                 $point->name,
-                trim(($point->lga?->name ?? '').' · '.$point->address, ' ·'),
+                trim((string) data_get($point, 'lga.name', '').' · '.$point->address, ' ·'),
                 $point->status,
                 $this->targetFromPoint($point, 15),
             ))->all();
@@ -285,7 +287,7 @@ class EmfConsoleService
                 'poi',
                 $poi->id,
                 $poi->name,
-                trim(($poi->lga?->name ?? '').' · '.$poi->address, ' ·'),
+                trim((string) data_get($poi, 'lga.name', '').' · '.$poi->address, ' ·'),
                 null,
                 $this->targetFromCoordinates($poi->latitude, $poi->longitude, 15),
             ))->all();
@@ -440,8 +442,8 @@ class EmfConsoleService
         $features = [];
 
         foreach ($alerts as $alert) {
-            $latitude = $alert->latitude ?? $alert->dutyPoint?->latitude;
-            $longitude = $alert->longitude ?? $alert->dutyPoint?->longitude;
+            $latitude = $alert->latitude ?? data_get($alert, 'dutyPoint.latitude');
+            $longitude = $alert->longitude ?? data_get($alert, 'dutyPoint.longitude');
 
             if ($latitude === null || $longitude === null) {
                 continue;
