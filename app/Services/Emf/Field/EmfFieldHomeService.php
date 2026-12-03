@@ -28,6 +28,7 @@ class EmfFieldHomeService
     {
         $officer->loadMissing(['dutyPoint', 'state', 'lga']);
         $point = $officer->dutyPoint;
+        $dutyPointName = $point?->name;
         $shiftEnd = $point ? $this->shiftEnd($point->shift_end) : null;
         $activeAlerts = $this->alertsQuery($officer);
 
@@ -56,7 +57,7 @@ class EmfFieldHomeService
                 ['key' => 'call_ops_room', 'label' => 'Call ops room', 'subtitle' => $officer->ops_room ?? 'State command operations room', 'phone' => $officer->ops_room ?? config('emf.field.ops_room_phone')],
             ],
             'opsRoom' => [
-                'name' => $point?->name ?? 'State command operations room',
+                'name' => $dutyPointName ?? 'State command operations room',
                 'phone' => $officer->ops_room ?? config('emf.field.ops_room_phone'),
             ],
             'alerts' => [
