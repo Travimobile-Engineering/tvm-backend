@@ -3,6 +3,10 @@
 return [
     'session_ttl' => 28800, // eight hours
 
+    'rate_limit' => [
+        'per_minute' => (int) env('EMF_RATE_LIMIT_PER_MINUTE', 600),
+    ],
+
     'roles' => [
         'national_overseer' => [
             'label' => 'National / HQ Overseer',

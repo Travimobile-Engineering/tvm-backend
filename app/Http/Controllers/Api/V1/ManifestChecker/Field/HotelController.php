@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\V1\ManifestChecker\EmfApiController;
 use App\Models\Emf\FieldCheck;
 use App\Models\Emf\Manifest as EmfManifest;
 use App\Models\Manifest as RoadManifest;
+use App\Services\Emf\Field\EmfFieldHotelManifestClient;
 use App\Services\Emf\Field\EmfFieldHotelService;
 use App\Services\Emf\Field\EmfFieldManifestResolver;
 use App\Services\Emf\Field\EmfFieldPresenter;
@@ -19,6 +20,7 @@ class HotelController extends EmfApiController
         private readonly EmfFieldHotelService $hotels,
         private readonly EmfFieldPresenter $presenter,
         private readonly EmfFieldManifestResolver $manifests,
+        private readonly EmfFieldHotelManifestClient $hotelManifests,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -66,6 +68,16 @@ class HotelController extends EmfApiController
     public function manifest(Request $request, string $manifest): JsonResponse
     {
         $officer = $this->officer($request);
+
+        if (str_starts_with($manifest, 'htl_')) {
+            return $this->success([
+                ...$this->hotels->externalManifest($this->hotelManifestPayload($manifest)),
+                'summary' => null,
+                'latestCheck' => null,
+                'actions' => ['search_guests', 'report_incident', 'escalate'],
+            ], 'Manifest detail.');
+        }
+
         $resolved = $this->manifests->resolve($manifest);
 
         if (! $resolved) {
@@ -102,6 +114,20 @@ class HotelController extends EmfApiController
 
     public function passengers(Request $request, string $manifest): JsonResponse
     {
+        if (str_starts_with($manifest, 'htl_')) {
+            $external = $this->hotels->externalManifest($this->hotelManifestPayload($manifest));
+            $passengers = $external['passengers'];
+
+            return $this->success([
+                'manifest' => $external,
+                'data' => $passengers,
+                'counts' => [
+                    'all' => count($passengers),
+                    'needAction' => 0,
+                ],
+            ], 'Manifest passengers.');
+        }
+
         $resolved = $this->manifests->resolve($manifest);
 
         if (! $resolved) {
@@ -140,6 +166,23 @@ class HotelController extends EmfApiController
             'search' => ['sometimes', 'string', 'max:120'],
         ]);
 
+        if (str_starts_with($manifest, 'htl_')) {
+            $external = $this->hotels->externalManifest($this->hotelManifestPayload($manifest));
+            $guests = $external['passengers'];
+
+            return $this->success([
+                'manifest' => $external,
+                'tab' => (string) ($filters['tab'] ?? 'all'),
+                'counts' => [
+                    'all' => count($guests),
+                    'needAction' => 0,
+                    'verified' => 0,
+                    'pending' => count($guests),
+                ],
+                'data' => $guests,
+            ], 'Guest list.');
+        }
+
         $resolved = $this->manifests->resolve($manifest);
 
         if (! $resolved instanceof EmfManifest) {
@@ -147,5 +190,23 @@ class HotelController extends EmfApiController
         }
 
         return $this->success($this->hotels->guests($this->officer($request), $resolved, $filters), 'Guest list.');
+    }
+
+    /**
+     * @return array{manifest: array<string, mixed>, guests: list<array<string, mixed>>}
+     */
+    private function hotelManifestPayload(string $manifest): array
+    {
+        if (preg_match('/^htl_(\d+)$/', $manifest, $matches) !== 1) {
+            throw NpisApiException::make(404, 'NOT_FOUND', 'Manifest not found.');
+        }
+
+        $payload = $this->hotelManifests->findById($matches[1]);
+
+        if ($payload === null) {
+            throw NpisApiException::make(404, 'NOT_FOUND', 'Manifest not found.');
+        }
+
+        return $payload;
     }
 }

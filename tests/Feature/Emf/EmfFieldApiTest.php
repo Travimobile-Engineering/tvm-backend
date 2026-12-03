@@ -91,6 +91,19 @@ class EmfFieldApiTest extends EmfApiTestCase
             ->assertJsonPath('data.scope', 'incident');
     }
 
+    public function test_manifest_checker_rate_limit_is_keyed_per_session(): void
+    {
+        config()->set('emf.rate_limit.per_minute', 2);
+
+        $url = '/api/v1/manifest-checker/field/reports/meta';
+
+        $this->withHeader('Authorization', 'Bearer rate-limit-token-one')->getJson($url)->assertUnauthorized();
+        $this->withHeader('Authorization', 'Bearer rate-limit-token-one')->getJson($url)->assertUnauthorized();
+        $this->withHeader('Authorization', 'Bearer rate-limit-token-one')->getJson($url)->assertStatus(429);
+
+        $this->withHeader('Authorization', 'Bearer rate-limit-token-two')->getJson($url)->assertUnauthorized();
+    }
+
     public function test_field_check_can_start_for_a_road_manifest(): void
     {
         $tripCode = $this->makeRoadManifest('BGT 956 LG');

@@ -20,7 +20,7 @@ use App\Http\Controllers\Api\V1\ManifestChecker\WatchlistController;
 use App\Http\Middleware\Npis\NpisRequestId;
 use Illuminate\Support\Facades\Route;
 
-Route::prefix('v1/manifest-checker')->middleware([NpisRequestId::class, 'throttle:180,1'])->group(function (): void {
+Route::prefix('v1/manifest-checker')->middleware([NpisRequestId::class, 'throttle:manifest-checker'])->group(function (): void {
     Route::post('auth/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
     Route::post('auth/activate', [AuthController::class, 'activate'])->middleware('throttle:10,1');
     Route::post('auth/two-factor/verify', [AuthController::class, 'verifyTwoFactor'])->middleware('throttle:10,1');
