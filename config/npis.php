@@ -196,7 +196,6 @@ return [
     'media' => [
         'photo_max_bytes' => 400000,
         'photo_max_dimension' => 4000,
-        'photo_ttl' => 900,
     ],
 
     /*
