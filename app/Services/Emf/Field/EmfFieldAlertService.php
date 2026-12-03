@@ -152,7 +152,8 @@ class EmfFieldAlertService
         $seat = $alert->fieldCheckSeat;
         $passenger = $seat?->passenger;
         $check = $seat?->fieldCheck;
-        $snapshot = (array) ($seat?->identity_snapshot ?? []);
+        $seatSnapshot = $seat?->identity_snapshot;
+        $snapshot = (array) ($seatSnapshot ?? []);
         $checkManifest = data_get($check, 'metadata.manifest');
         $checkManifest = is_array($checkManifest) ? $checkManifest : null;
         $manifest = $alert->manifest ?? $check?->manifest;
