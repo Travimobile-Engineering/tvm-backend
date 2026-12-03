@@ -86,6 +86,16 @@ return [
             'tap' => [RedactSensitiveData::class],
         ],
 
+        'hotel_manifest_lookup' => [
+            'driver' => 'slack',
+            'url' => env('LOG_SLACK_WEBHOOK_URL'),
+            'username' => env('LOG_SLACK_USERNAME', 'Manifest Checker'),
+            'emoji' => env('HOTEL_MANIFEST_SLACK_EMOJI', ':mag:'),
+            'level' => env('HOTEL_MANIFEST_LOG_LEVEL', 'debug'),
+            'replace_placeholders' => true,
+            'tap' => [RedactSensitiveData::class],
+        ],
+
         'papertrail' => [
             'driver' => 'monolog',
             'level' => env('LOG_LEVEL', 'debug'),
