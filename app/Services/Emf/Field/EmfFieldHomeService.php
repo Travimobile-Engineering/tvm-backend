@@ -125,16 +125,6 @@ class EmfFieldHomeService
      */
     private function searchHotel(string $query, Officer $officer): array
     {
-        $manifest = Manifest::query()
-            ->where('state_code', $officer->state_code)
-            ->where('mode', 'hospitality')
-            ->where('manifest_number', $query)
-            ->first();
-
-        if ($manifest) {
-            return $this->found($query, $manifest);
-        }
-
         $hotelManifest = $this->hotelManifests->find($query, $officer);
 
         if ($hotelManifest !== null) {
@@ -148,22 +138,6 @@ class EmfFieldHomeService
         }
 
         return $this->notFound($query, 'hotel');
-    }
-
-    /**
-     * @return array{found: bool, query: string, message: string, manifest: array<string, mixed>, latestCheck: array<string, mixed>|null}
-     */
-    private function found(string $query, Manifest $manifest): array
-    {
-        $check = FieldCheck::query()->where('manifest_id', $manifest->id)->latest('started_at')->first();
-
-        return [
-            'found' => true,
-            'query' => $query,
-            'message' => 'Manifest found.',
-            'manifest' => $this->presenter->manifest($manifest, true, true),
-            'latestCheck' => $check ? $this->presenter->check($check) : null,
-        ];
     }
 
     /**

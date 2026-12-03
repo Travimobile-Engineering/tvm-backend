@@ -351,6 +351,43 @@ class EmfFieldWorkflowTest extends EmfApiTestCase
             && $request['manifestNo'] === 'MNF-301126-001');
     }
 
+    public function test_hotel_manifest_search_falls_back_nationally_when_outside_officer_state(): void
+    {
+        config()->set('services.hotel_management.url', 'http://hotel-management.test/api');
+
+        Http::fake(function ($request) {
+            if (($request['state'] ?? null) !== null) {
+                return Http::response(['status' => false, 'message' => 'Manifest not found'], 404);
+            }
+
+            return Http::response([
+                'status' => true,
+                'message' => 'Manifest found',
+                'data' => [
+                    'manifest' => [
+                        'id' => 87,
+                        'manifestNumber' => 'MNF-021226-001',
+                        'hotelName' => 'Unic Suites & Hotel',
+                        'hotelAddress' => 'Owerri, Imo',
+                        'category' => '3-star hotel',
+                        'totalGuests' => 1,
+                    ],
+                    'guests' => [
+                        ['id' => 1, 'fullName' => 'Guest One', 'room' => '101'],
+                    ],
+                ],
+            ], 200);
+        });
+
+        $this->getJson('/api/v1/manifest-checker/field/search?q=MNF-021226-001&type=hotel')
+            ->assertOk()
+            ->assertJsonPath('data.found', true)
+            ->assertJsonPath('data.manifest.manifestNumber', 'MNF-021226-001')
+            ->assertJsonPath('data.manifest.property.name', 'Unic Suites & Hotel');
+
+        Http::assertSentCount(2);
+    }
+
     public function test_report_meta_exposes_all_road_categories_and_hotel_workflows(): void
     {
         $meta = $this->getJson('/api/v1/manifest-checker/field/reports/meta')
