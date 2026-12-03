@@ -114,10 +114,6 @@ class MediaService
             return null;
         }
 
-        return URL::temporarySignedRoute(
-            'npis.media.photo',
-            now()->addSeconds((int) config('npis.media.photo_ttl', 900)),
-            ['registration' => $registration->id],
-        );
+        return URL::signedRoute('npis.media.photo', ['registration' => $registration->id]);
     }
 }
