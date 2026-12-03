@@ -14,6 +14,10 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string|null $lga_id
  * @property string $name
  * @property string $type
+ * @property string|null $reference
+ * @property string|null $division
+ * @property string|null $landmark
+ * @property string|null $location_detail
  * @property string|null $address
  * @property string|null $latitude
  * @property string|null $longitude
@@ -28,6 +32,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property-read Lga|null $lga
  * @property-read State|null $state
  * @property-read Collection<int, DutyRoster> $roster
+ * @property-read Collection<int, DutyPointFacility> $facilities
  */
 class DutyPoint extends Model
 {
@@ -37,7 +42,7 @@ class DutyPoint extends Model
 
     protected $keyType = 'string';
 
-    protected $fillable = ['id', 'state_code', 'lga_id', 'name', 'type', 'address', 'latitude', 'longitude', 'shift_start', 'shift_end', 'officers_count', 'grants_count', 'status'];
+    protected $fillable = ['id', 'reference', 'state_code', 'lga_id', 'name', 'type', 'division', 'landmark', 'location_detail', 'address', 'latitude', 'longitude', 'shift_start', 'shift_end', 'officers_count', 'grants_count', 'status'];
 
     protected function casts(): array
     {
@@ -66,5 +71,13 @@ class DutyPoint extends Model
     public function roster(): HasMany
     {
         return $this->hasMany(DutyRoster::class, 'duty_point_id');
+    }
+
+    /**
+     * @return HasMany<DutyPointFacility, $this>
+     */
+    public function facilities(): HasMany
+    {
+        return $this->hasMany(DutyPointFacility::class, 'duty_point_id');
     }
 }
