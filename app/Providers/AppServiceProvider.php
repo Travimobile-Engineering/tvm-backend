@@ -113,8 +113,8 @@ class AppServiceProvider extends ServiceProvider
      */
     private function configureUrl(): void
     {
-        if ($this->app->environment('production')) {
-            URL::formatScheme('https');
+        if ($this->app->environment('production') || str_starts_with((string) config('app.url'), 'https://')) {
+            URL::forceScheme('https');
         }
     }
 }
