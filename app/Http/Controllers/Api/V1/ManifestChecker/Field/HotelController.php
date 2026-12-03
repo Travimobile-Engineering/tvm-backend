@@ -174,24 +174,74 @@ class HotelController extends EmfApiController
 
         if (str_starts_with($manifest, 'htl_')) {
             $external = $this->hotels->externalManifest($this->hotelManifestPayload($manifest));
-            $guests = $external['passengers'];
             $check = FieldCheck::query()
                 ->where('manifest_id', $manifest)
                 ->whereNull('manifest_type')
                 ->latest('started_at')
                 ->first();
+            $seats = $check ? $check->seats->keyBy('manifest_passenger_id') : collect();
+
+            $guests = array_map(function (array $guest) use ($seats): array {
+                $seat = $seats->get($guest['passengerId'] ?? '');
+
+                if ($seat === null) {
+                    return $guest;
+                }
+
+                $status = match ($seat->status) {
+                    'pending' => 'unverified',
+                    'present', 'cleared_with_note' => 'verified',
+                    default => $seat->status,
+                };
+
+                return [
+                    ...$guest,
+                    'status' => $status,
+                    'verificationState' => $status,
+                    'verification' => $status,
+                    'seatStatus' => $seat->status,
+                    'reason' => $seat->reason,
+                ];
+            }, $external['passengers']);
+
+            $needsAction = static fn (array $guest): bool => in_array($guest['status'] ?? 'unverified', ['flagged', 'mismatch', 'unverified', 'escalated', 'watchlist_hit', 'failed'], true);
+            $tab = (string) ($filters['tab'] ?? 'all');
+            $search = trim((string) ($filters['search'] ?? ''));
+            $listed = count($guests);
+            $filtered = array_values(array_filter($guests, function (array $guest) use ($tab, $search, $needsAction): bool {
+                if ($tab === 'need_action' && ! $needsAction($guest)) {
+                    return false;
+                }
+
+                if ($tab === 'verified' && ($guest['status'] ?? null) !== 'verified') {
+                    return false;
+                }
+
+                if ($search === '') {
+                    return true;
+                }
+
+                $needle = strtolower($search);
+
+                return str_contains(strtolower((string) ($guest['fullName'] ?? '')), $needle)
+                    || str_contains(strtolower((string) ($guest['room'] ?? '')), $needle)
+                    || str_contains((string) ($guest['ninMasked'] ?? ''), $search);
+            }));
 
             return $this->success([
                 'manifest' => $external,
-                'tab' => (string) ($filters['tab'] ?? 'all'),
+                'tab' => $tab,
                 'counts' => [
-                    'all' => count($guests),
-                    'needAction' => 0,
-                    'verified' => 0,
-                    'pending' => count($guests),
+                    'all' => $listed,
+                    'guests' => $listed,
+                    'listed' => $listed,
+                    'needAction' => count(array_filter($guests, $needsAction)),
+                    'verified' => count(array_filter($guests, static fn (array $guest): bool => ($guest['status'] ?? null) === 'verified')),
+                    'pending' => count(array_filter($guests, static fn (array $guest): bool => ($guest['status'] ?? 'unverified') === 'unverified')),
                 ],
                 'latestCheck' => $check ? $this->presenter->check($check) : null,
-                'data' => $guests,
+                'data' => $filtered,
+                'passengers' => $filtered,
             ], 'Guest list.');
         }
 

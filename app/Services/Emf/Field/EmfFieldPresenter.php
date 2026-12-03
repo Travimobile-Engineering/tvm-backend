@@ -61,8 +61,16 @@ class EmfFieldPresenter
         $data = [
             'manifestId' => $manifest->id,
             'manifestNumber' => $manifest->manifest_number,
+            'reference' => $manifest->manifest_number,
+            'manifestType' => $manifest->mode,
             'mode' => $manifest->mode,
             'operator' => $manifest->operator,
+            'hotelName' => $manifest->mode === 'hospitality' ? $manifest->operator : null,
+            'hotel' => $property,
+            'submittedAt' => $manifest->created_at?->toIso8601String(),
+            'guestCount' => $manifest->mode === 'hospitality' ? ($manifest->passenger_count ?: $passengers->count()) : null,
+            'roomCount' => $manifest->mode === 'hospitality' ? ($manifest->seats ?: $passengers->count()) : null,
+            'category' => $manifest->mode === 'hospitality' ? $manifest->property_type : null,
             'vehicleRegistration' => $manifest->vehicle_registration,
             'vehicleType' => $vehicleType,
             'propertyType' => $manifest->property_type,
@@ -136,50 +144,92 @@ class EmfFieldPresenter
             default => 'pending',
         };
         $actions = match ($status) {
-            'flagged', 'mismatch', 'unverified' => ['resolve', 'escalate', 'reveal'],
-            'verified' => ['reveal'],
+            'flagged', 'mismatch', 'unverified' => ['resolve', 'escalate', 'reveal', 'flag'],
+            'verified' => ['reveal', 'flag'],
             default => ['confirm', 'flag', 'escalate', 'reveal'],
         };
+
+        $dob = $passenger->dob?->format('Y-m-d');
+        $recordName = $record['name'] ?? $passenger->full_name;
+        $recordDob = $record['dob'] ?? $dob;
+        $recordSex = $record['sex'] ?? $passenger->sex;
+        $recordPhone = $record['phone'] ?? $passenger->phone;
+        $recordPhoto = $record['photoUrl'] ?? $passenger->photo_url;
+        $room = $passenger->room ?? $passenger->seat;
 
         return [
             'passengerId' => $passenger->id,
             'seat' => $passenger->seat,
-            'room' => $passenger->room ?? $passenger->seat,
+            'room' => $room,
             'fullName' => $passenger->full_name,
+            'guestName' => $passenger->full_name,
+            'name' => $passenger->full_name,
             'initials' => $this->initials($passenger->full_name),
             'photoUrl' => $passenger->photo_url,
             'age' => $passenger->dob?->age,
             'sex' => $passenger->sex,
             'verdict' => $passenger->verdict,
             'status' => $status,
+            'verificationState' => $status,
+            'verification' => $status,
             'ninMasked' => $this->mask($passenger->nin),
             'phoneMasked' => $this->mask($passenger->phone),
             'checkedAt' => $passenger->checked_at?->toIso8601String(),
             'checkInAt' => $passenger->check_in_at?->toIso8601String(),
+            'checkInDate' => $passenger->check_in_at?->format('Y-m-d'),
+            'checkInTime' => $passenger->check_in_at?->format('H:i'),
             'checkOutAt' => $passenger->check_out_at?->toIso8601String(),
+            'checkOutDate' => $passenger->check_out_at?->format('Y-m-d'),
+            'booking' => [
+                'fullName' => $passenger->full_name,
+                'sex' => $passenger->sex,
+                'dob' => $dob,
+            ],
             'actions' => $actions,
             'identity' => [
+                'record' => [
+                    'fullName' => $recordName,
+                    'name' => $recordName,
+                    'sex' => $recordSex,
+                    'dob' => $recordDob,
+                    'dateOfBirth' => $recordDob,
+                    'phoneMasked' => $this->mask($recordPhone),
+                    'photoUrl' => $recordPhoto,
+                ],
                 'manifestRecord' => [
+                    'fullName' => $passenger->full_name,
                     'name' => $passenger->full_name,
-                    'dob' => $passenger->dob?->format('Y-m-d'),
+                    'dob' => $dob,
+                    'dateOfBirth' => $dob,
                     'sex' => $passenger->sex,
                     'phone' => $passenger->phone,
+                    'phoneMasked' => $this->mask($passenger->phone),
                     'photoUrl' => $passenger->photo_url,
-                    'room' => $passenger->room ?? $passenger->seat,
+                    'room' => $room,
+                    'checkInAt' => $passenger->check_in_at?->toIso8601String(),
+                    'checkOutAt' => $passenger->check_out_at?->toIso8601String(),
                 ],
                 'ninRecord' => [
-                    'name' => $record['name'] ?? $passenger->full_name,
-                    'dob' => $record['dob'] ?? $passenger->dob?->format('Y-m-d'),
-                    'sex' => $record['sex'] ?? $passenger->sex,
-                    'phone' => $record['phone'] ?? $passenger->phone,
-                    'photoUrl' => $record['photoUrl'] ?? $passenger->photo_url,
+                    'fullName' => $recordName,
+                    'name' => $recordName,
+                    'dob' => $recordDob,
+                    'dateOfBirth' => $recordDob,
+                    'sex' => $recordSex,
+                    'phone' => $recordPhone,
+                    'phoneMasked' => $this->mask($recordPhone),
+                    'photoUrl' => $recordPhoto,
                 ],
                 'matches' => [
                     'name' => $this->namesMatch($passenger),
-                    'dob' => ($record['dob'] ?? $passenger->dob?->format('Y-m-d')) === $passenger->dob?->format('Y-m-d'),
-                    'sex' => ($record['sex'] ?? $passenger->sex) === $passenger->sex,
-                    'phone' => ($record['phone'] ?? $passenger->phone) === $passenger->phone,
+                    'dob' => $recordDob === $dob,
+                    'sex' => $recordSex === $passenger->sex,
+                    'phone' => $recordPhone === $passenger->phone,
                 ],
+                'age' => $passenger->dob?->age,
+                'sex' => $passenger->sex,
+                'ninMasked' => $this->mask($passenger->nin),
+                'photoUrl' => $passenger->photo_url,
+                'verifiedAt' => $passenger->checked_at?->toIso8601String(),
             ],
         ];
     }
@@ -402,7 +452,7 @@ class EmfFieldPresenter
                 'photoUrl' => $identity['photoUrl'],
                 'age' => $identity['age'],
                 'sex' => $identity['sex'],
-                'ninMasked' => $this->mask($identity['nin']),
+                'ninMasked' => $identity['ninMasked'] ?? $this->mask($identity['nin']),
                 'phoneMasked' => $this->mask($identity['phone']),
                 'confidence' => $identity['confidence'],
                 'verifiedAt' => $identity['verifiedAt'],
@@ -434,7 +484,7 @@ class EmfFieldPresenter
     }
 
     /**
-     * @return array{name: string|null, sex: string|null, dob: string|null, phone: string|null, nin: string|null, photoUrl: string|null, confidence: int|null, age: int|null, room: string|null, checkInAt: string|null, checkOutAt: string|null, verifiedAt: string|null, record: array<string, mixed>}
+     * @return array{name: string|null, sex: string|null, dob: string|null, phone: string|null, nin: string|null, ninMasked: string|null, photoUrl: string|null, confidence: int|null, age: int|null, room: string|null, checkInAt: string|null, checkOutAt: string|null, verifiedAt: string|null, record: array<string, mixed>}
      */
     private function seatIdentity(FieldCheckSeat $seat): array
     {
@@ -447,6 +497,7 @@ class EmfFieldPresenter
                 'dob' => $passenger->dob?->format('Y-m-d'),
                 'phone' => $passenger->phone,
                 'nin' => $passenger->nin,
+                'ninMasked' => $this->mask($passenger->nin),
                 'photoUrl' => $passenger->photo_url,
                 'confidence' => $passenger->identity_confidence,
                 'age' => $passenger->dob?->age,
@@ -466,9 +517,10 @@ class EmfFieldPresenter
             'dob' => $snapshot['dob'] ?? null,
             'phone' => $snapshot['phone'] ?? null,
             'nin' => $snapshot['nin'] ?? null,
+            'ninMasked' => $snapshot['ninMasked'] ?? null,
             'photoUrl' => $snapshot['photoUrl'] ?? null,
             'confidence' => $snapshot['confidence'] ?? null,
-            'age' => null,
+            'age' => $snapshot['age'] ?? null,
             'room' => $snapshot['room'] ?? $seat->seat,
             'checkInAt' => $snapshot['checkInAt'] ?? null,
             'checkOutAt' => $snapshot['checkOutAt'] ?? null,

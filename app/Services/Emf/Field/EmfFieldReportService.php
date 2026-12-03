@@ -619,6 +619,16 @@ class EmfFieldReportService
             'escalationCategories' => $this->keyedOptions((array) config('emf.field.escalation_categories', [])),
             'escalationTypes' => $this->keyedOptions((array) config('emf.field.escalation_categories', [])),
             'escalationActions' => $this->keyedOptions((array) config('emf.field.escalation_actions', [])),
+            'escalationInstructions' => [
+                'road' => 'Keep the vehicle at the checkpoint and the seat in sight until the ops room takes over.',
+                'hospitality' => 'Keep the guest at the front desk where you can see them until the ops room takes over. Do not let the guest leave the property or return to the room alone.',
+            ],
+            'clearOutcomes' => [
+                ['key' => 'cleared', 'label' => 'Resolved / cleared'],
+                ['key' => 'guest_not_found', 'label' => 'Guest not found'],
+                ['key' => 'interrupted', 'label' => 'Interrupted'],
+                ['key' => 'withdrawn', 'label' => 'Withdrawn'],
+            ],
             'reportFields' => [
                 'required' => ['category', 'severity', 'occurredAt', 'note', 'checkpoint'],
                 'optional' => ['title', 'manifestId', 'linkedVehicle', 'vehicleType', 'subjectName', 'checkpoint', 'place', 'seat', 'room', 'propertyName', 'gpsLatitude', 'gpsLongitude', 'evidence', 'escalateToOps'],
@@ -756,6 +766,7 @@ class EmfFieldReportService
         $metadata = $incident->metadata ?? [];
         $manifest = $incident->manifest;
         $manifestPayload = $this->contractManifest($incident, $metadata, $detail);
+        $propertyName = $this->contractPropertyName($metadata, $manifest, $manifestPayload);
 
         $data = [
             'reportId' => $incident->id,
@@ -776,7 +787,13 @@ class EmfFieldReportService
             'vehicleType' => $this->contractVehicleType($metadata, $manifest, $manifestPayload),
             'propertyType' => data_get($manifest, 'property_type') ?? data_get($manifestPayload, 'propertyType'),
             'subjectName' => $this->contractSubjectName($metadata, $manifest),
-            'propertyName' => $this->contractPropertyName($metadata, $manifest, $manifestPayload),
+            'propertyName' => $propertyName,
+            'hotelName' => $propertyName,
+            'hotel' => $propertyName !== null ? [
+                'hotelId' => EmfFieldHotelService::hotelId($propertyName),
+                'name' => $propertyName,
+                'address' => data_get($manifestPayload, 'property.address') ?? $incident->location,
+            ] : null,
             'seat' => $metadata['seat'] ?? null,
             'room' => $this->contractRoom($metadata, $detail),
             'scope' => $metadata['scope'] ?? 'incident',
@@ -964,17 +981,27 @@ class EmfFieldReportService
     private function attachDetail(Incident $incident, array &$data): void
     {
         $data['whatHappened'] = $incident->summary;
-        $data['evidence'] = $incident->attachments->map(fn (IncidentAttachment $attachment): array => [
-            'attachmentId' => $attachment->id,
-            'type' => $attachment->attachment_type,
-            'fileUrl' => URL::temporarySignedRoute('emf.field.media.attachment', now()->addMinutes(15), ['attachment' => $attachment->id]),
-            'fileSize' => $attachment->file_size,
-            'durationSeconds' => $attachment->duration_seconds,
-            'createdAt' => $attachment->created_at?->toIso8601String(),
-        ])->values()->all();
+        $data['evidence'] = $incident->attachments->map(function (IncidentAttachment $attachment): array {
+            $url = URL::temporarySignedRoute('emf.field.media.attachment', now()->addMinutes(15), ['attachment' => $attachment->id]);
+
+            return [
+                'attachmentId' => $attachment->id,
+                'type' => $attachment->attachment_type,
+                'name' => Str::headline($attachment->attachment_type).' '.$attachment->id,
+                'fileName' => $attachment->id,
+                'fileUrl' => $url,
+                'signedDownloadUrl' => $url,
+                'fileSize' => $attachment->file_size,
+                'durationSeconds' => $attachment->duration_seconds,
+                'createdAt' => $attachment->created_at?->toIso8601String(),
+            ];
+        })->values()->all();
+        $data['attachments'] = $data['evidence'];
         $data['timeline'] = $incident->events->sortBy('created_at')->map(fn (IncidentEvent $event): array => [
             'type' => $event->event_type,
+            'label' => Str::headline($event->event_type),
             'description' => $event->description,
+            'status' => null,
             'actor' => $event->actor_name,
             'at' => $event->created_at->toIso8601String(),
         ])->values()->all();

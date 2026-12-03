@@ -14,7 +14,7 @@ class VehicleAlertRequest extends EmfRequest
         return [
             'category' => ['required', 'in:watchlist_hit,suspected_impersonation,trafficking,refusal,kidnapping,contraband,overloading_unmanifested,vehicle_evaded_stop,security_threat_distress,other'],
             'severity' => ['sometimes', 'in:low,medium,high,critical'],
-            'actionTaken' => ['sometimes', 'in:vehicle_detained,subject_isolated,vehicle_fled'],
+            'actionTaken' => ['sometimes', 'in:vehicle_detained,subject_isolated,vehicle_fled,held_at_front_desk,guest_isolated,guest_left_hotel'],
             'note' => ['nullable', 'string', 'max:2000'],
             'occurredAt' => ['nullable', 'date'],
             'checkpoint' => ['nullable', 'string', 'max:200'],

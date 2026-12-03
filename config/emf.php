@@ -215,12 +215,17 @@ return [
             'overloading_unmanifested' => 'Overloading / unmanifested',
             'vehicle_evaded_stop' => 'Vehicle evaded stop',
             'security_threat_distress' => 'Security threat / distress',
+            'guest_missing' => 'Guest missing / not found in room',
+            'front_desk_dispute' => 'Front desk dispute / refusal',
             'other' => 'Other',
         ],
         'escalation_actions' => [
             'vehicle_detained' => 'Vehicle detained at checkpoint',
             'subject_isolated' => 'Subject isolated for questioning',
             'vehicle_fled' => 'Vehicle fled / evaded stop',
+            'held_at_front_desk' => 'Held at front desk',
+            'guest_isolated' => 'Guest isolated',
+            'guest_left_hotel' => 'Guest left the hotel',
         ],
     ],
 ];

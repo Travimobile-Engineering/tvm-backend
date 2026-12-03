@@ -14,6 +14,7 @@ use App\Models\TripBookingPassenger;
 use App\Services\Emf\EmfAuditService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 
 class EmfFieldAlertService
 {
@@ -97,9 +98,9 @@ class EmfFieldAlertService
      */
     public function clear(Alert $alert, Officer $officer, string $outcome, ?string $note, Request $request): array
     {
-        if (! in_array($outcome, ['cleared', 'interrupted', 'withdrawn'], true)) {
+        if (! in_array($outcome, ['cleared', 'interrupted', 'withdrawn', 'guest_not_found'], true)) {
             throw NpisApiException::make(422, 'VALIDATION_FAILED', 'Choose a valid resolution outcome.', [
-                'fields' => ['outcome' => 'Allowed: cleared, interrupted, withdrawn'],
+                'fields' => ['outcome' => 'Allowed: cleared, interrupted, withdrawn, guest_not_found'],
             ]);
         }
 
@@ -150,7 +151,17 @@ class EmfFieldAlertService
     {
         $seat = $alert->fieldCheckSeat;
         $passenger = $seat?->passenger;
-        $manifest = $alert->manifest ?? $seat?->fieldCheck?->manifest;
+        $check = $seat?->fieldCheck;
+        $snapshot = (array) ($seat?->identity_snapshot ?? []);
+        $checkManifest = data_get($check, 'metadata.manifest');
+        $checkManifest = is_array($checkManifest) ? $checkManifest : null;
+        $manifest = $alert->manifest ?? $check?->manifest;
+        $manifestPayload = $manifest !== null
+            ? $this->manifestContract($manifest)
+            : ($checkManifest !== null ? $this->snapshotManifestContract($checkManifest) : null);
+        $passengerPayload = $seat && $passenger
+            ? $this->passengerContract($seat, $passenger)
+            : ($seat ? $this->snapshotPassengerContract($seat, $snapshot) : null);
         $slaRemaining = max(0, $alert->sla_seconds - (int) $alert->detected_at->diffInSeconds($alert->acknowledged_at ?? now()));
 
         $data = [
@@ -164,15 +175,26 @@ class EmfFieldAlertService
             'matchRule' => $alert->match_rule,
             'route' => $alert->route,
             'boardingPoint' => $alert->boarding_point,
-            'mode' => $alert->mode,
+            'mode' => $alert->mode ?? ($manifestPayload['mode'] ?? null),
             'alertPost' => $alert->alert_post,
             'fieldOutcome' => $alert->field_outcome,
             'detectedAt' => $alert->detected_at->toIso8601String(),
             'acknowledgedAt' => $alert->acknowledged_at?->toIso8601String(),
             'slaRemainingSeconds' => $slaRemaining,
             'slaLabel' => $alert->status === 'open' ? 'SLA '.sprintf('%02d:%02d', intdiv($slaRemaining, 60), $slaRemaining % 60) : null,
-            'manifest' => $manifest ? $this->manifestContract($manifest) : null,
-            'passenger' => $seat && $passenger ? $this->passengerContract($seat, $passenger) : null,
+            'hotel' => $this->hotelContract($manifest, $checkManifest),
+            'manifest' => $manifestPayload,
+            'passenger' => $passengerPayload,
+            'guestName' => $passengerPayload['fullName'] ?? null,
+            'room' => $passengerPayload['room'] ?? $seat?->seat,
+            'ninMasked' => $passengerPayload['ninMasked'] ?? null,
+            'subject' => $passengerPayload !== null ? [
+                'name' => $passengerPayload['fullName'] ?? null,
+                'fullName' => $passengerPayload['fullName'] ?? null,
+                'room' => $passengerPayload['room'] ?? null,
+                'ninMasked' => $passengerPayload['ninMasked'] ?? null,
+                'photoUrl' => $passengerPayload['photoUrl'] ?? null,
+            ] : null,
             'responder' => $alert->assignee ? [
                 'officerId' => $alert->assignee->id,
                 'fullName' => $alert->assignee->full_name,
@@ -182,7 +204,10 @@ class EmfFieldAlertService
 
         if ($detail) {
             $data['timeline'] = $alert->actions->sortBy('created_at')->map(fn (AlertAction $action): array => [
+                'type' => $action->action,
+                'label' => Str::headline($action->action),
                 'action' => $action->action,
+                'description' => $action->note,
                 'note' => $action->note,
                 'reason' => $action->reason,
                 'actor' => $action->actor->full_name ?? 'System',
@@ -199,6 +224,80 @@ class EmfFieldAlertService
         }
 
         return $data;
+    }
+
+    /**
+     * @param  array<string, mixed>  $manifest
+     * @return array<string, mixed>
+     */
+    private function snapshotManifestContract(array $manifest): array
+    {
+        $hotel = is_array($manifest['hotel'] ?? null) ? $manifest['hotel'] : [];
+        $property = is_array($manifest['property'] ?? null) ? $manifest['property'] : [];
+
+        return [
+            'manifestId' => $manifest['manifestId'] ?? null,
+            'manifestNumber' => $manifest['manifestNumber'] ?? null,
+            'vehicleRegistration' => $manifest['vehicleRegistration'] ?? null,
+            'mode' => $manifest['mode'] ?? null,
+            'operator' => $manifest['operator'] ?? $hotel['name'] ?? $property['name'] ?? null,
+            'vehicleType' => $manifest['vehicleType'] ?? null,
+            'propertyType' => $manifest['propertyType'] ?? $hotel['category'] ?? $property['category'] ?? null,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $checkManifest
+     * @return array<string, mixed>|null
+     */
+    private function hotelContract(EmfManifest|RoadManifest|null $manifest, ?array $checkManifest): ?array
+    {
+        $hotel = is_array($checkManifest['hotel'] ?? null) ? $checkManifest['hotel'] : [];
+        $property = is_array($checkManifest['property'] ?? null) ? $checkManifest['property'] : [];
+        $name = $hotel['name'] ?? $checkManifest['hotelName'] ?? $property['name'] ?? null;
+        $address = $hotel['address'] ?? $property['address'] ?? null;
+
+        if ((! is_string($name) || $name === '') && $manifest instanceof EmfManifest && $manifest->mode === 'hospitality') {
+            $name = $manifest->operator;
+            $address ??= $manifest->route_origin;
+        }
+
+        if (! is_string($name) || $name === '') {
+            return null;
+        }
+
+        $hotelId = $hotel['hotelId'] ?? null;
+
+        if ($hotelId === null && $manifest instanceof EmfManifest && $manifest->mode === 'hospitality') {
+            $hotelId = EmfFieldHotelService::hotelId($manifest->operator);
+        }
+
+        return [
+            'hotelId' => $hotelId,
+            'name' => $name,
+            'address' => $address,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $snapshot
+     * @return array<string, mixed>
+     */
+    private function snapshotPassengerContract(FieldCheckSeat $seat, array $snapshot): array
+    {
+        return [
+            'passengerId' => (string) $seat->manifest_passenger_id,
+            'seat' => $seat->seat,
+            'room' => $snapshot['room'] ?? $seat->seat,
+            'fullName' => $snapshot['name'] ?? null,
+            'guestName' => $snapshot['name'] ?? null,
+            'status' => $seat->status,
+            'sex' => $snapshot['sex'] ?? null,
+            'age' => $snapshot['age'] ?? null,
+            'ninMasked' => $snapshot['ninMasked'] ?? $this->mask($snapshot['nin'] ?? null),
+            'phoneMasked' => $this->mask($snapshot['phone'] ?? null),
+            'photoUrl' => $snapshot['photoUrl'] ?? null,
+        ];
     }
 
     /**
@@ -247,7 +346,12 @@ class EmfFieldAlertService
         return [
             'passengerId' => $isEmfPassenger ? $passenger->id : 'pax_road_'.$seat->manifest_passenger_id,
             'seat' => $seat->seat,
+            'room' => $isEmfPassenger ? ($passenger->room ?? $seat->seat) : $seat->seat,
             'fullName' => $name,
+            'guestName' => $name,
+            'status' => $seat->status,
+            'sex' => $isEmfPassenger ? $passenger->sex : ($snapshot['sex'] ?? null),
+            'age' => $isEmfPassenger ? $passenger->dob?->age : ($snapshot['age'] ?? null),
             'ninMasked' => $this->mask($nin),
             'phoneMasked' => $this->mask($phone),
             'boardingPoint' => $isEmfPassenger ? $passenger->boarding_point : null,
