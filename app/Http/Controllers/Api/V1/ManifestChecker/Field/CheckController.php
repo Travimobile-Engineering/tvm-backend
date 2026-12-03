@@ -18,6 +18,8 @@ use App\Models\Emf\FieldCheck;
 use App\Models\Emf\Manifest as EmfManifest;
 use App\Models\Emf\Officer;
 use App\Services\Emf\Field\EmfFieldCheckService;
+use App\Services\Emf\Field\EmfFieldHotelManifestClient;
+use App\Services\Emf\Field\EmfFieldHotelService;
 use App\Services\Emf\Field\EmfFieldManifestResolver;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -28,11 +30,31 @@ class CheckController extends EmfApiController
         private readonly EmfFieldCheckService $checks,
         private readonly NpisCloudStorage $cloud,
         private readonly EmfFieldManifestResolver $manifests,
+        private readonly EmfFieldHotelManifestClient $hotelManifests,
+        private readonly EmfFieldHotelService $hotels,
     ) {}
 
     public function start(Request $request, string $manifest): JsonResponse
     {
         $officer = $this->officer($request);
+
+        if (str_starts_with($manifest, 'htl_')) {
+            $payload = $this->hotelManifests->findById((int) substr($manifest, 4));
+
+            if ($payload === null) {
+                throw NpisApiException::make(404, 'NOT_FOUND', 'Manifest not found.');
+            }
+
+            $check = $this->checks->startHotel(
+                $manifest,
+                $this->hotels->externalManifest($payload),
+                $officer,
+                $request,
+            );
+
+            return $this->success($this->checks->show($check), 'Manifest check started.', 201);
+        }
+
         $resolved = $this->manifests->resolve($manifest);
 
         if (! $resolved) {
@@ -108,8 +130,16 @@ class CheckController extends EmfApiController
         foreach ((array) $request->file('evidenceFiles', []) as $file) {
             $upload = $this->cloud->uploadFile($file, 'emf/field/vehicle-alerts');
             $mime = (string) $file->getMimeType();
+            $type = 'photo';
+
+            if (str_starts_with($mime, 'audio/')) {
+                $type = 'audio';
+            } elseif (in_array($mime, ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'], true)) {
+                $type = 'document';
+            }
+
             $payload['evidence'][] = [
-                'type' => str_starts_with($mime, 'audio/') ? 'audio' : (in_array($mime, ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'], true) ? 'document' : 'photo'),
+                'type' => $type,
                 'fileUrl' => $upload['url'],
                 'fileSize' => $file->getSize(),
             ];

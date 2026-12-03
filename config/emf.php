@@ -116,6 +116,61 @@ return [
     'case_statuses' => ['open', 'in_review', 'awaiting_approval', 'closed'],
     'duty_point_types' => ['motor_park', 'jetty', 'airport', 'rail', 'hotel', 'other'],
 
+    'console' => [
+        'max_features_per_layer' => (int) env('EMF_CONSOLE_MAX_FEATURES', 2000),
+        'map_default_zoom' => 12,
+        'stream_seconds' => (int) env('EMF_CONSOLE_STREAM_SECONDS', 25),
+        'stream_poll_seconds' => (int) env('EMF_CONSOLE_STREAM_POLL_SECONDS', 3),
+        'stream_reconnect_seconds' => 5,
+        'alert_active_statuses' => ['open', 'acknowledged', 'assigned', 'escalated'],
+    ],
+
+    'alert_severities' => [
+        'critical' => 'Critical',
+        'high' => 'High',
+        'normal' => 'Normal',
+        'low' => 'Low',
+    ],
+
+    'alert_severity_by_type' => [
+        'critical' => 'critical',
+        'flagged' => 'high',
+        'mismatch' => 'high',
+        'unverified' => 'normal',
+    ],
+
+    'duty_point_modes' => [
+        'motor_park' => 'road',
+        'jetty' => 'sea',
+        'airport' => 'air',
+        'rail' => 'rail',
+        'hotel' => 'hospitality',
+        'other' => null,
+    ],
+
+    'poi_layers' => [
+        'hotels' => 'hotel',
+        'airports' => 'airport',
+        'seaports' => 'seaport',
+        'transport_companies' => 'transport_company',
+    ],
+
+    'poi_category_modes' => [
+        'hotel' => 'hospitality',
+        'airport' => 'air',
+        'seaport' => 'sea',
+        'transport_company' => 'road',
+    ],
+
+    'map_layers' => [
+        'duty_points' => ['label' => 'Duty points', 'mode' => null],
+        'hotels' => ['label' => 'Hotels', 'mode' => 'hospitality'],
+        'airports' => ['label' => 'Airports', 'mode' => 'air'],
+        'seaports' => ['label' => 'Seaports', 'mode' => 'sea'],
+        'transport_companies' => ['label' => 'Transport companies', 'mode' => 'road'],
+        'alerts' => ['label' => 'Active alerts', 'mode' => null],
+    ],
+
     'provisioning' => [
         'invitation_ttl' => 172800,
         'temporary_password_ttl' => 86400,

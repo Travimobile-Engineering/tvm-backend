@@ -10,6 +10,7 @@ use App\Models\Emf\IncidentEvent;
 use App\Models\Emf\Officer;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 
 class EmfAlertService
@@ -18,22 +19,53 @@ class EmfAlertService
 
     /**
      * @param  array<string, mixed>  $filters
-     * @return array{data: list<array<string, mixed>>, pagination: array<string, int>}
+     * @return array{data: list<array<string, mixed>>, pagination: array<string, int|string|null>, counts: array<string, int>}
      */
     public function paginate(array $filters, Officer $officer): array
     {
         $page = max(1, (int) ($filters['page'] ?? 1));
         $pageSize = min(100, max(1, (int) ($filters['pageSize'] ?? 25)));
-        $query = $this->query($filters, $officer);
+        $cursor = $this->decodeCursor($filters['cursor'] ?? null);
 
-        $total = (clone $query)->count();
+        $base = $this->query($filters, $officer);
+        $total = (clone $base)->count();
+
+        $query = $base;
+
+        if ($cursor !== null) {
+            $query->where(function (Builder $builder) use ($cursor): void {
+                $builder->where('detected_at', '<', $cursor['detectedAt'])
+                    ->orWhere(function (Builder $inner) use ($cursor): void {
+                        $inner->where('detected_at', '=', $cursor['detectedAt'])->where('id', '<', $cursor['id']);
+                    });
+            });
+            $page = 1;
+        }
+
         $items = $query->with(['manifest', 'watchlistEntry', 'assignee'])
-            ->orderByDesc('detected_at')->offset(($page - 1) * $pageSize)->limit($pageSize)->get()
-            ->map(fn (Alert $alert): array => $this->contract($alert))->all();
+            ->orderByDesc('detected_at')
+            ->orderByDesc('id')
+            ->when($cursor === null, fn (Builder $builder) => $builder->offset(($page - 1) * $pageSize))
+            ->limit($pageSize + 1)
+            ->get();
+
+        $hasMore = $items->count() > $pageSize;
+        $items = $items->take($pageSize);
+
+        $nextCursor = null;
+
+        if ($hasMore && $items->isNotEmpty()) {
+            $last = $items->last();
+            $nextCursor = $this->encodeCursor($last->detected_at->toIso8601String(), $last->id);
+        }
 
         return [
-            'data' => $items,
-            'pagination' => $this->pagination($page, $pageSize, $total),
+            'data' => $items->map(fn (Alert $alert): array => $this->contract($alert))->values()->all(),
+            'pagination' => [
+                ...$this->pagination($page, $pageSize, $total),
+                'nextCursor' => $nextCursor,
+            ],
+            'counts' => $this->severityCounts($filters, $officer),
         ];
     }
 
@@ -205,7 +237,7 @@ class EmfAlertService
      * @param  array<string, mixed>  $filters
      * @return Builder<Alert>
      */
-    private function query(array $filters, Officer $officer): Builder
+    private function query(array $filters, Officer $officer, bool $applySeverity = true): Builder
     {
         $from = match ($filters['period'] ?? '24h') {
             '7d' => now()->subDays(7),
@@ -217,9 +249,98 @@ class EmfAlertService
             ->where('state_code', $filters['stateCode'] ?? $officer->state_code)
             ->when($filters['lgaId'] ?? null, fn (Builder $q, string $lga) => $q->where('lga_id', $lga))
             ->when($filters['type'] ?? null, fn (Builder $q, string $type) => $q->where('type', $type))
+            ->when($applySeverity && isset($filters['severity']), function (Builder $q) use ($filters): void {
+                $severity = (string) $filters['severity'];
+                $types = $this->typesForSeverity($severity);
+
+                $q->where(function (Builder $inner) use ($types, $severity): void {
+                    $inner->whereIn('type', $types)->orWhere('severity', $severity);
+                });
+            })
             ->when($filters['status'] ?? null, fn (Builder $q, string $status) => $q->where('status', $status))
             ->when($filters['mode'] ?? null, fn (Builder $q, string $mode) => $q->where('mode', $mode))
+            ->when($filters['updatedSince'] ?? null, fn (Builder $q, string $since) => $q->where('updated_at', '>=', Carbon::parse($since)))
             ->where('detected_at', '>=', $from);
+    }
+
+    public function severity(Alert $alert): string
+    {
+        if (is_string($alert->severity) && $alert->severity !== '') {
+            return $alert->severity;
+        }
+
+        return (string) config("emf.alert_severity_by_type.{$alert->type}", 'normal');
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @return array<string, int>
+     */
+    private function severityCounts(array $filters, Officer $officer): array
+    {
+        $base = $this->query($filters, $officer, false);
+        $counts = [];
+
+        foreach (array_keys((array) config('emf.alert_severities', [])) as $severity) {
+            $types = $this->typesForSeverity($severity);
+
+            $counts[$severity] = (clone $base)->where(function (Builder $builder) use ($types, $severity): void {
+                $builder->whereIn('type', $types)->orWhere('severity', $severity);
+            })->count();
+        }
+
+        $counts['total'] = array_sum($counts);
+
+        return $counts;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function typesForSeverity(string $severity): array
+    {
+        return collect((array) config('emf.alert_severity_by_type', []))
+            ->filter(fn (string $mapped): bool => $mapped === $severity)
+            ->keys()
+            ->values()
+            ->all();
+    }
+
+    private function encodeCursor(string $detectedAt, string $id): string
+    {
+        return rtrim(strtr(base64_encode($detectedAt.'|'.$id), '+/', '-_'), '=');
+    }
+
+    /**
+     * @return array{detectedAt: Carbon, id: string}|null
+     */
+    private function decodeCursor(?string $cursor): ?array
+    {
+        if ($cursor === null || trim($cursor) === '') {
+            return null;
+        }
+
+        $decoded = base64_decode(strtr($cursor, '-_', '+/'), true);
+
+        if ($decoded === false || ! str_contains($decoded, '|')) {
+            $normalized = strtr($cursor, '-_', '+/');
+            $normalized .= str_repeat('=', (4 - strlen($normalized) % 4) % 4);
+            $decoded = base64_decode($normalized, true);
+        }
+
+        if ($decoded === false || ! str_contains($decoded, '|')) {
+            throw NpisApiException::validation('The alert cursor is invalid.', ['cursor' => $cursor]);
+        }
+
+        [$detectedAt, $id] = explode('|', $decoded, 2);
+
+        try {
+            $time = Carbon::parse($detectedAt);
+        } catch (\Throwable) {
+            throw NpisApiException::validation('The alert cursor is invalid.', ['cursor' => $cursor]);
+        }
+
+        return ['detectedAt' => $time, 'id' => $id];
     }
 
     /**
@@ -249,6 +370,7 @@ class EmfAlertService
             'alertId' => $alert->id,
             'alertNumber' => $alert->alert_number,
             'type' => $alert->type,
+            'severity' => $this->severity($alert),
             'title' => $alert->title,
             'summary' => $alert->summary,
             'confidence' => $alert->confidence,

@@ -25,6 +25,9 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property string|null $duty_point_id
  * @property string|null $state_code
  * @property string|null $lga_id
+ * @property string|null $severity
+ * @property string|null $latitude
+ * @property string|null $longitude
  * @property string $status
  * @property int $sla_seconds
  * @property Carbon $detected_at
@@ -55,11 +58,11 @@ class Alert extends Model
 
     protected $keyType = 'string';
 
-    protected $fillable = ['id', 'alert_number', 'type', 'title', 'summary', 'subject_type', 'subject_id', 'manifest_id', 'watchlist_entry_id', 'confidence', 'mode', 'route', 'duty_point_id', 'state_code', 'lga_id', 'status', 'sla_seconds', 'detected_at', 'verified_at', 'acknowledged_at', 'assigned_officer_id', 'responder_name', 'resolution', 'metadata', 'match_rule', 'boarding_point', 'field_outcome', 'alert_post'];
+    protected $fillable = ['id', 'alert_number', 'type', 'severity', 'title', 'summary', 'subject_type', 'subject_id', 'manifest_id', 'watchlist_entry_id', 'confidence', 'mode', 'route', 'duty_point_id', 'state_code', 'lga_id', 'latitude', 'longitude', 'status', 'sla_seconds', 'detected_at', 'verified_at', 'acknowledged_at', 'assigned_officer_id', 'responder_name', 'resolution', 'metadata', 'match_rule', 'boarding_point', 'field_outcome', 'alert_post'];
 
     protected function casts(): array
     {
-        return ['confidence' => 'integer', 'sla_seconds' => 'integer', 'detected_at' => 'datetime', 'verified_at' => 'datetime', 'acknowledged_at' => 'datetime', 'metadata' => 'array'];
+        return ['confidence' => 'integer', 'sla_seconds' => 'integer', 'detected_at' => 'datetime', 'verified_at' => 'datetime', 'acknowledged_at' => 'datetime', 'metadata' => 'array', 'latitude' => 'decimal:7', 'longitude' => 'decimal:7'];
     }
 
     /**

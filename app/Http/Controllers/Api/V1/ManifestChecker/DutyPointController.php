@@ -52,6 +52,17 @@ class DutyPointController extends EmfApiController
         ], 'Duty point detail.');
     }
 
+    public function summary(Request $request, DutyPoint $dutyPoint): JsonResponse
+    {
+        $officer = $this->officer($request);
+        $this->guardState($dutyPoint->state_code, $officer);
+
+        return $this->success(
+            $this->access->dutyPointSummary($dutyPoint, $officer),
+            'Duty point summary.'
+        );
+    }
+
     public function store(Request $request): JsonResponse
     {
         $validated = $request->validate([

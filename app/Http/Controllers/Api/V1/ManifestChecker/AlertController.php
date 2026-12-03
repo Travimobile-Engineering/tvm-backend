@@ -18,11 +18,14 @@ class AlertController extends EmfApiController
     {
         $filters = $request->validate([
             'type' => ['sometimes', 'in:critical,flagged,mismatch,unverified'],
+            'severity' => ['sometimes', 'in:critical,high,normal,low'],
             'status' => ['sometimes', 'in:open,acknowledged,assigned,escalated,dismissed,closed'],
             'mode' => ['sometimes', 'in:road,sea,air,rail,hospitality'],
             'stateCode' => ['sometimes', 'string', 'max:8'],
             'lgaId' => ['sometimes', 'string', 'max:64'],
             'period' => ['sometimes', 'in:24h,7d,30d'],
+            'updatedSince' => ['sometimes', 'date'],
+            'cursor' => ['sometimes', 'string', 'max:200'],
             'page' => ['sometimes', 'integer', 'min:1'],
             'pageSize' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ]);
@@ -32,6 +35,7 @@ class AlertController extends EmfApiController
         return $this->success([
             'data' => $result['data'],
             'pagination' => $result['pagination'],
+            'counts' => $result['counts'],
         ], 'Alert queue.');
     }
 
