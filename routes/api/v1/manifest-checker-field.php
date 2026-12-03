@@ -10,7 +10,7 @@ use App\Http\Controllers\Api\V1\ManifestChecker\Field\ReportController;
 use App\Http\Middleware\Npis\NpisRequestId;
 use Illuminate\Support\Facades\Route;
 
-Route::prefix('v1/manifest-checker/field')->middleware([NpisRequestId::class, 'throttle:180,1'])->group(function (): void {
+Route::prefix('v1/manifest-checker/field')->middleware([NpisRequestId::class, 'throttle:manifest-checker'])->group(function (): void {
     Route::controller(ReportController::class)->group(function (): void {
         Route::get('media/attachments/{attachment}', 'downloadAttachment')
             ->middleware('signed')->name('emf.field.media.attachment');

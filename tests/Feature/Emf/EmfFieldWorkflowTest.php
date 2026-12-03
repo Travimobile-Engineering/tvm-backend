@@ -388,6 +388,49 @@ class EmfFieldWorkflowTest extends EmfApiTestCase
         Http::assertSentCount(2);
     }
 
+    public function test_external_hotel_manifest_detail_resolves_htl_manifest_id(): void
+    {
+        config()->set('services.hotel_management.url', 'http://hotel-management.test/api');
+
+        Http::fake([
+            'hotel-management.test/api/hotel/internal/manifests/146*' => Http::response([
+                'status' => true,
+                'message' => 'Manifest found',
+                'data' => [
+                    'manifest' => [
+                        'id' => 146,
+                        'manifestNumber' => 'MNF-241126-001',
+                        'hotelName' => 'Halijomak Apartments',
+                        'hotelAddress' => 'Plot 818 rosemary Onoja crescent, jabi, Abuja',
+                        'category' => '3',
+                        'totalGuests' => 3,
+                    ],
+                    'guests' => [
+                        ['id' => 333, 'fullName' => 'Ezege Obi', 'room' => 'Moonshine', 'checkInAt' => '2026-11-21', 'checkOutAt' => '2026-11-25'],
+                        ['id' => 334, 'fullName' => 'Goodness Obi', 'room' => 'One bedroom', 'checkInAt' => '2026-11-22', 'checkOutAt' => '2026-11-25'],
+                        ['id' => 335, 'fullName' => 'Olalekan Anjolaiya', 'room' => 'Ascension', 'checkInAt' => '2026-11-23', 'checkOutAt' => '2026-11-25'],
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        $this->getJson('/api/v1/manifest-checker/field/manifests/htl_146')
+            ->assertOk()
+            ->assertJsonPath('data.manifestId', 'htl_146')
+            ->assertJsonPath('data.manifestNumber', 'MNF-241126-001')
+            ->assertJsonPath('data.property.name', 'Halijomak Apartments')
+            ->assertJsonCount(3, 'data.passengers');
+
+        $this->getJson('/api/v1/manifest-checker/field/manifests/htl_146/passengers')
+            ->assertOk()
+            ->assertJsonPath('data.counts.all', 3)
+            ->assertJsonPath('data.data.0.fullName', 'Ezege Obi');
+
+        $this->getJson('/api/v1/manifest-checker/field/manifests/htl_146/guests')
+            ->assertOk()
+            ->assertJsonPath('data.counts.all', 3);
+    }
+
     public function test_report_meta_exposes_all_road_categories_and_hotel_workflows(): void
     {
         $meta = $this->getJson('/api/v1/manifest-checker/field/reports/meta')

@@ -20,9 +20,9 @@ class EmfFieldHotelManifestClient
      */
     public function find(string $query, Officer $officer): ?array
     {
-        $baseUrl = config('services.hotel_management.url');
+        $baseUrl = $this->baseUrl();
 
-        if (! is_string($baseUrl) || $baseUrl === '') {
+        if ($baseUrl === null) {
             $this->log('warning', 'Hotel manifest lookup skipped: HOTEL_MANAGEMENT_URL is not configured', [
                 'query' => $query,
             ]);
@@ -32,7 +32,10 @@ class EmfFieldHotelManifestClient
 
         $stateName = State::query()->where('code', $officer->state_code)->value('name');
 
-        $response = $this->request($baseUrl, $query, $stateName);
+        $response = $this->request($baseUrl, '/hotel/internal/manifests/search', [
+            'manifestNo' => $query,
+            'state' => $stateName,
+        ]);
 
         if ($response === null) {
             return null;
@@ -46,17 +49,87 @@ class EmfFieldHotelManifestClient
                 'state' => $stateName,
             ]);
 
-            $response = $this->request($baseUrl, $query, null);
+            $response = $this->request($baseUrl, '/hotel/internal/manifests/search', [
+                'manifestNo' => $query,
+            ]);
 
             if ($response === null) {
                 return null;
             }
         }
 
+        return $this->payload($response, ['query' => $query, 'state' => $stateName]);
+    }
+
+    /**
+     * @return array{manifest: array<string, mixed>, guests: list<array<string, mixed>>}|null
+     */
+    public function findById(string|int $id): ?array
+    {
+        $baseUrl = $this->baseUrl();
+        $manifestId = (int) $id;
+
+        if ($baseUrl === null) {
+            $this->log('warning', 'Hotel manifest lookup skipped: HOTEL_MANAGEMENT_URL is not configured', [
+                'manifestId' => $manifestId,
+            ]);
+
+            return null;
+        }
+
+        if ($manifestId <= 0) {
+            return null;
+        }
+
+        $response = $this->request($baseUrl, '/hotel/internal/manifests/'.$manifestId);
+
+        if ($response === null) {
+            return null;
+        }
+
+        return $this->payload($response, ['manifestId' => $manifestId]);
+    }
+
+    private function baseUrl(): ?string
+    {
+        $baseUrl = config('services.hotel_management.url');
+
+        return is_string($baseUrl) && $baseUrl !== '' ? $baseUrl : null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $query
+     */
+    private function request(string $baseUrl, string $path, array $query = []): ?Response
+    {
+        $url = rtrim($baseUrl, '/').'/'.ltrim($path, '/');
+
+        try {
+            return Http::withHeaders([
+                (string) config('security.header_key', 'X-SECURE-AUTH') => (string) config('security.header_value'),
+            ])
+                ->acceptJson()
+                ->timeout((int) config('services.hotel_management.timeout', 5))
+                ->get($url, array_filter($query, static fn (?string $value): bool => $value !== null));
+        } catch (ConnectionException $exception) {
+            $this->log('warning', 'Hotel manifest lookup failed', [
+                'url' => $url,
+                'error' => $exception->getMessage(),
+            ]);
+
+            return null;
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $context
+     * @return array{manifest: array<string, mixed>, guests: list<array<string, mixed>>}|null
+     */
+    private function payload(Response $response, array $context): ?array
+    {
         if ($response->failed()) {
             $this->log('warning', 'Hotel manifest lookup failed', [
-                'query' => $query,
-                'state' => $stateName,
+                ...$context,
                 'status' => $response->status(),
                 'message' => $response->json('message'),
             ]);
@@ -68,7 +141,7 @@ class EmfFieldHotelManifestClient
 
         if (! is_array($payload) || ! is_array($payload['manifest'] ?? null)) {
             $this->log('warning', 'Hotel manifest lookup returned an unexpected payload', [
-                'query' => $query,
+                ...$context,
                 'status' => $response->status(),
             ]);
 
@@ -79,28 +152,6 @@ class EmfFieldHotelManifestClient
             'manifest' => $payload['manifest'],
             'guests' => is_array($payload['guests'] ?? null) ? array_values($payload['guests']) : [],
         ];
-    }
-
-    private function request(string $baseUrl, string $query, ?string $stateName): ?Response
-    {
-        try {
-            return Http::withHeaders([
-                (string) config('security.header_key', 'X-SECURE-AUTH') => (string) config('security.header_value'),
-            ])
-                ->acceptJson()
-                ->timeout((int) config('services.hotel_management.timeout', 5))
-                ->get(rtrim($baseUrl, '/').'/hotel/internal/manifests/search', array_filter([
-                    'manifestNo' => $query,
-                    'state' => $stateName,
-                ], static fn (?string $value): bool => $value !== null));
-        } catch (ConnectionException $exception) {
-            $this->log('warning', 'Hotel manifest lookup failed', [
-                'query' => $query,
-                'error' => $exception->getMessage(),
-            ]);
-
-            return null;
-        }
     }
 
     /**

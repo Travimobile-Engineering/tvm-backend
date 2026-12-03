@@ -83,6 +83,13 @@ class AppServiceProvider extends ServiceProvider
                 : Limit::perMinute(20)->by($request->ip());
         });
 
+        RateLimiter::for('manifest-checker', function (Request $request) {
+            $token = $request->bearerToken();
+
+            return Limit::perMinute(max(1, (int) config('emf.rate_limit.per_minute', 600)))
+                ->by($token !== null ? 'emf:'.hash('sha256', $token) : 'ip:'.$request->ip());
+        });
+
         $this->configureModels();
         $this->configureUrl();
 
