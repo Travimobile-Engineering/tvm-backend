@@ -51,7 +51,8 @@ class ReportRequest extends EmfRequest
     }
 
     /**
-     * Accept both EMF manifest ids and `road_<id>` transport manifest ids.
+     * Accept EMF manifest ids, `road_<id>` transport manifest ids and
+     * `htl_<id>` hotel manifests resolved from hotel-management.
      */
     private function manifestRule(): Closure
     {
@@ -59,13 +60,21 @@ class ReportRequest extends EmfRequest
             $id = (string) $value;
             $key = substr($id, 5);
 
-            $exists = str_starts_with($id, 'road_')
-                ? ctype_digit($key) && RoadManifest::query()->whereKey((int) $key)->exists()
-                : EmfManifest::query()->whereKey($id)->exists();
+            if (str_starts_with($id, 'htl_')) {
+                if (ctype_digit($key) && (int) $key > 0) {
+                    return;
+                }
+            } else {
+                $exists = str_starts_with($id, 'road_')
+                    ? ctype_digit($key) && RoadManifest::query()->whereKey((int) $key)->exists()
+                    : EmfManifest::query()->whereKey($id)->exists();
 
-            if (! $exists) {
-                $fail('The selected manifest id is invalid.');
+                if ($exists) {
+                    return;
+                }
             }
+
+            $fail('The selected '.$attribute.' is invalid.');
         };
     }
 }

@@ -497,6 +497,60 @@ class EmfFieldWorkflowTest extends EmfApiTestCase
         ])->assertOk();
     }
 
+    public function test_hotel_report_returns_manifest_property_room_and_consistent_status(): void
+    {
+        config()->set('services.hotel_management.url', 'http://hotel-management.test/api');
+
+        Http::fake([
+            'hotel-management.test/api/hotel/internal/manifests/146*' => Http::response([
+                'status' => true,
+                'message' => 'Manifest found',
+                'data' => [
+                    'manifest' => [
+                        'id' => 146,
+                        'manifestNumber' => 'MNF-241126-001',
+                        'hotelName' => 'Halijomak Apartments',
+                        'hotelAddress' => 'Plot 818 rosemary Onoja crescent, jabi, Abuja',
+                        'category' => '3',
+                        'totalGuests' => 3,
+                    ],
+                    'guests' => [
+                        ['id' => 333, 'fullName' => 'Ezege Obi', 'room' => 'Moonshine'],
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        $report = $this->postJson('/api/v1/manifest-checker/field/reports', [
+            'category' => 'document_nin_fraud',
+            'severity' => 'high',
+            'manifestId' => 'htl_146',
+            'room' => 'Moonshine',
+            'note' => 'Guest documentation could not be verified at the front desk.',
+        ])->assertCreated()
+            ->assertJsonPath('data.manifest.manifestId', 'htl_146')
+            ->assertJsonPath('data.manifest.mode', 'hospitality')
+            ->assertJsonPath('data.propertyName', 'Halijomak Apartments')
+            ->assertJsonPath('data.room', 'Moonshine')
+            ->assertJsonPath('data.status', 'acknowledged')
+            ->assertJsonPath('data.reportState', 'open')
+            ->json('data');
+
+        $this->assertNotNull($report['signedAt']);
+        $this->assertNotNull($report['signedBy']);
+
+        $this->getJson('/api/v1/manifest-checker/field/reports/'.$report['reportId'])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'acknowledged')
+            ->assertJsonPath('data.propertyName', 'Halijomak Apartments')
+            ->assertJsonPath('data.room', 'Moonshine')
+            ->assertJsonPath('data.manifest.manifestId', 'htl_146');
+
+        $this->getJson('/api/v1/manifest-checker/field/reports?tab=open')
+            ->assertOk()
+            ->assertJsonPath('data.data.0.status', 'acknowledged');
+    }
+
     public function test_report_meta_exposes_all_road_categories_and_hotel_workflows(): void
     {
         $meta = $this->getJson('/api/v1/manifest-checker/field/reports/meta')

@@ -5,6 +5,7 @@ namespace App\Services\Emf\Field;
 use App\Exceptions\NpisApiException;
 use App\Models\Emf\Alert;
 use App\Models\Emf\FieldCheck;
+use App\Models\Emf\FieldCheckSeat;
 use App\Models\Emf\Incident;
 use App\Models\Emf\IncidentAttachment;
 use App\Models\Emf\IncidentEvent;
@@ -24,6 +25,7 @@ class EmfFieldReportService
     public function __construct(
         private readonly EmfAuditService $audit,
         private readonly EmfFieldManifestResolver $manifests,
+        private readonly EmfFieldHotelManifestClient $hotelManifests,
     ) {}
 
     /**
@@ -95,170 +97,399 @@ class EmfFieldReportService
                 }
             }
 
-            $resolved = isset($payload['manifestId']) ? $this->manifests->resolve((string) $payload['manifestId']) : null;
-            $manifest = $resolved instanceof Manifest ? $resolved : null;
-            $roadManifest = $resolved instanceof RoadManifest ? $resolved : null;
-            $vehicle = $roadManifest?->trip->vehicle;
-            $hasManifest = $manifest !== null || $roadManifest !== null;
-            $manifestId = $manifest?->id;
-            $manifestMode = $manifest?->mode;
-            $vehicleRegistration = $manifest?->vehicle_registration;
-            $vehicleName = $vehicle?->name;
-            $vehicleTypeName = $vehicle?->type;
-            $vehiclePlate = $vehicle?->plate_no;
-            $category = (string) ($payload['category'] ?? $payload['type'] ?? 'other');
-            $severity = (string) ($payload['severity'] ?? 'medium');
-            $offline = (bool) ($payload['saveOffline'] ?? false);
-            $escalate = (bool) ($payload['escalateToOps'] ?? false);
-            $vehicleLevel = $escalate
-                || $severity === 'critical'
-                || in_array($category, ['overloading_unmanifested', 'vehicle_evaded_stop', 'security_threat_distress'], true);
-            $reportState = $offline ? 'queued' : ($vehicleLevel ? 'escalated' : 'open');
-            $checkpoint = $payload['checkpoint'] ?? $payload['place'] ?? $payload['location'] ?? $officer->dutyPoint->name ?? 'Checkpoint';
-            $route = match (true) {
-                $manifest !== null => $manifest->route_origin.' → '.$manifest->route_destination,
-                $roadManifest !== null => trim(($roadManifest->trip->from ?? $roadManifest->trip->departureRegion->name ?? '')
-                    .' → '.($roadManifest->trip->to ?? $roadManifest->trip->destinationRegion->name ?? ''), ' →'),
-                default => null,
-            };
+            $context = $this->buildReportContext($payload, $officer);
+            $incident = $this->storeIncident($payload, $officer, $context);
 
-            $incident = Incident::create([
-                'id' => 'inc_'.Str::lower((string) Str::ulid()),
-                'incident_number' => $this->nextIncidentNumber(),
-                'title' => $payload['title'] ?? Str::headline($category).' report',
-                'type' => $category,
-                'category' => $category,
-                'severity' => $severity,
-                'status' => $vehicleLevel ? 'in_progress' : 'unsig',
-                'report_state' => $reportState,
-                'summary' => $payload['note'] ?? $payload['summary'] ?? null,
-                'manifest_id' => $manifest?->id,
-                'alert_id' => null,
-                'watchlist_entry_id' => $payload['watchlistEntryId'] ?? null,
-                'location' => $checkpoint,
-                'duty_point_id' => $payload['dutyPointId'] ?? $officer->duty_point_id,
-                'state_code' => $officer->state_code,
-                'lga_id' => $officer->lga_id,
-                'reporter_name' => $officer->full_name,
-                'reported_by' => $officer->id,
-                'responder_officer_id' => $payload['assigneeId'] ?? null,
-                'reported_at' => now(),
-                'occurred_at' => isset($payload['occurredAt']) ? Carbon::parse($payload['occurredAt']) : now(),
-                'gps_latitude' => $payload['gpsLatitude'] ?? null,
-                'gps_longitude' => $payload['gpsLongitude'] ?? null,
-                'linked_vehicle' => $payload['linkedVehicle'] ?? $vehicleRegistration ?? $vehiclePlate,
-                'client_report_id' => $payload['clientReportId'] ?? null,
-                'signed_at' => $offline ? null : now(),
-                'signed_by' => $offline ? null : $officer->id,
-                'metadata' => [
-                    'seat' => $payload['seat'] ?? null,
-                    'seatId' => $payload['seatId'] ?? null,
-                    'room' => $payload['room'] ?? $payload['seat'] ?? null,
-                    'fieldCheckId' => $payload['fieldCheckId'] ?? null,
-                    'localId' => $payload['localId'] ?? null,
-                    'offline' => $offline,
-                    'actionTaken' => $payload['actionTaken'] ?? null,
-                    'vehicleType' => $payload['vehicleType'] ?? match (true) {
-                        $manifest !== null => $manifest->mode === 'hospitality' ? null : ($manifest->vehicle_type ?? $manifest->operator),
-                        $roadManifest !== null => $vehicleName ?? $vehicleTypeName,
-                        default => null,
-                    },
-                    'subjectName' => $payload['subjectName'] ?? null,
-                    'checkpoint' => $checkpoint,
-                    'propertyName' => $payload['propertyName'] ?? ($manifest?->mode === 'hospitality' ? $manifest->operator : null),
-                    'scope' => $vehicleLevel && $hasManifest ? 'vehicle' : 'incident',
-                ],
-            ]);
+            $this->recordCreatedEvent($incident, $officer);
+            $this->storeEvidence($incident, $payload, $officer);
 
-            IncidentEvent::create([
-                'incident_id' => $incident->id,
-                'event_type' => 'created',
-                'description' => 'Report filed by '.$officer->full_name.'.',
-                'actor_name' => $officer->full_name,
-            ]);
-
-            foreach ((array) ($payload['evidence'] ?? []) as $evidence) {
-                if (! is_array($evidence) || empty($evidence['fileUrl'])) {
-                    continue;
-                }
-                $this->createAttachment($incident, [
-                    'type' => $evidence['type'] ?? 'photo',
-                    'fileUrl' => $evidence['fileUrl'],
-                    'fileSize' => $evidence['fileSize'] ?? null,
-                    'durationSeconds' => $evidence['durationSeconds'] ?? null,
-                ], $officer);
+            if ($context['vehicleLevel'] && ! $context['offline']) {
+                $this->escalateReport($incident, $context);
             }
 
-            if ($vehicleLevel && ! $offline) {
-                $alert = Alert::create([
-                    'id' => 'al_'.Str::lower((string) Str::ulid()),
-                    'alert_number' => $this->nextAlertNumber(),
-                    'type' => 'critical',
-                    'title' => $incident->title,
-                    'summary' => $incident->summary,
-                    'subject_type' => $hasManifest ? 'vehicle' : 'incident',
-                    'subject_id' => $manifestId ?? ($roadManifest ? 'road_'.$roadManifest->id : $incident->id),
-                    'manifest_id' => $manifestId,
-                    'confidence' => null,
-                    'mode' => $manifestMode ?? ($roadManifest ? 'road' : null),
-                    'route' => $route,
-                    'duty_point_id' => $incident->duty_point_id,
-                    'state_code' => $incident->state_code,
-                    'lga_id' => $incident->lga_id,
-                    'status' => 'escalated',
-                    'sla_seconds' => 120,
-                    'detected_at' => now(),
-                    'verified_at' => now(),
-                    'match_rule' => $hasManifest ? 'Field vehicle report' : 'Field incident report',
-                    'metadata' => [
-                        'incidentId' => $incident->id,
-                        'source' => 'field_report',
-                        'scope' => $hasManifest ? 'vehicle' : 'incident',
-                        'category' => $category,
-                    ],
-                ]);
-
-                $hold = null;
-                $activeCheck = $manifest
-                    ? FieldCheck::query()
-                        ->where('manifest_id', $manifest->id)
-                        ->whereIn('status', ['in_progress', 'ready', 'on_hold'])
-                        ->latest('started_at')
-                        ->first()
-                    : null;
-
-                if ($activeCheck) {
-                    $activeCheck->forceFill([
-                        'status' => 'on_hold',
-                        'hold_at' => $activeCheck->hold_at ?? now(),
-                        'hold_reason' => $category,
-                        'ops_alert_reference' => $alert->alert_number,
-                        'incident_id' => $incident->id,
-                    ])->save();
-
-                    $hold = [
-                        'held' => true,
-                        'checkId' => $activeCheck->id,
-                        'heldAt' => $activeCheck->hold_at?->toIso8601String(),
-                        'reason' => $category,
-                        'opsAlertReference' => $alert->alert_number,
-                    ];
-                }
-
-                $incident->forceFill([
-                    'alert_id' => $alert->id,
-                    'metadata' => array_merge($incident->metadata ?? [], [
-                        'alertId' => $alert->id,
-                        'alertNumber' => $alert->alert_number,
-                        'hold' => $hold,
-                    ]),
-                ])->save();
-            }
-
-            $this->audit->record($officer, 'field.report_filed', 'incident', $incident->id, 'Filed report '.$incident->incident_number, $offline ? 'warning' : 'done', ['offline' => $offline], $request);
+            $this->audit->record($officer, 'field.report_filed', 'incident', $incident->id, 'Filed report '.$incident->incident_number, $context['offline'] ? 'warning' : 'done', ['offline' => $context['offline']], $request);
 
             return $incident->fresh(['manifest.passengers', 'attachments', 'events', 'alert']);
         });
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    private function buildReportContext(array $payload, Officer $officer): array
+    {
+        $manifestContext = $this->resolveManifestContext($payload);
+        $category = (string) ($payload['category'] ?? $payload['type'] ?? 'other');
+        $severity = (string) ($payload['severity'] ?? 'medium');
+        $offline = (bool) ($payload['saveOffline'] ?? false);
+        $vehicleLevel = $this->isVehicleLevel($payload, $category, $severity);
+        $manifestSnapshot = $this->manifestSnapshot(
+            $manifestContext['manifest'],
+            $manifestContext['roadManifest'],
+            $manifestContext['hotelManifest'],
+            $manifestContext['fieldCheck'],
+        );
+        $propertyName = $this->propertyNameFor($payload, $manifestContext, $manifestSnapshot);
+        $room = $this->roomFor($payload, $manifestContext['fieldCheck']);
+        $checkpoint = $this->checkpointFor($payload, $officer);
+        $route = $this->routeFor($manifestContext['manifest'], $manifestContext['roadManifest']);
+        $metadata = $this->buildReportMetadata($payload, $manifestContext, $checkpoint, $propertyName, $room, $vehicleLevel, $manifestSnapshot);
+
+        return [
+            ...$manifestContext,
+            'category' => $category,
+            'severity' => $severity,
+            'offline' => $offline,
+            'vehicleLevel' => $vehicleLevel,
+            'reportState' => $this->reportStateFor($offline, $vehicleLevel),
+            'status' => $this->initialReportStatus($offline, $vehicleLevel),
+            'checkpoint' => $checkpoint,
+            'route' => $route,
+            'metadata' => $metadata,
+            'propertyName' => $propertyName,
+            'room' => $room,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    private function resolveManifestContext(array $payload): array
+    {
+        $manifestKey = isset($payload['manifestId']) ? (string) $payload['manifestId'] : null;
+        $hotelPayload = $manifestKey !== null && str_starts_with($manifestKey, 'htl_')
+            ? $this->hotelManifests->findById((int) substr($manifestKey, 4))
+            : null;
+        $hotelManifest = data_get($hotelPayload, 'manifest');
+        $hotelManifest = is_array($hotelManifest) ? $hotelManifest : null;
+        $resolved = $manifestKey !== null && $hotelManifest === null
+            ? $this->manifests->resolve($manifestKey)
+            : null;
+        $manifest = $resolved instanceof Manifest ? $resolved : null;
+        $roadManifest = $resolved instanceof RoadManifest ? $resolved : null;
+        $vehicle = $roadManifest?->trip->vehicle;
+
+        return [
+            'manifest' => $manifest,
+            'roadManifest' => $roadManifest,
+            'hotelManifest' => $hotelManifest,
+            'fieldCheck' => isset($payload['fieldCheckId']) ? FieldCheck::query()->find((string) $payload['fieldCheckId']) : null,
+            'hasManifest' => $manifest !== null || $roadManifest !== null,
+            'manifestId' => $manifest?->id,
+            'manifestMode' => $manifest?->mode,
+            'vehicleRegistration' => $manifest?->vehicle_registration,
+            'vehicleName' => $vehicle?->name,
+            'vehicleTypeName' => $vehicle?->type,
+            'vehiclePlate' => $vehicle?->plate_no,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function isVehicleLevel(array $payload, string $category, string $severity): bool
+    {
+        if ((bool) ($payload['escalateToOps'] ?? false)) {
+            return true;
+        }
+
+        if ($severity === 'critical') {
+            return true;
+        }
+
+        return in_array($category, ['overloading_unmanifested', 'vehicle_evaded_stop', 'security_threat_distress'], true);
+    }
+
+    private function reportStateFor(bool $offline, bool $vehicleLevel): string
+    {
+        if ($offline) {
+            return 'queued';
+        }
+
+        return $vehicleLevel ? 'escalated' : 'open';
+    }
+
+    private function initialReportStatus(bool $offline, bool $vehicleLevel): string
+    {
+        if ($offline) {
+            return 'unsig';
+        }
+
+        return $vehicleLevel ? 'in_progress' : 'acknowledged';
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @param  array<string, mixed>  $manifestContext
+     * @param  array<string, mixed>|null  $manifestSnapshot
+     */
+    private function propertyNameFor(array $payload, array $manifestContext, ?array $manifestSnapshot): ?string
+    {
+        if (! empty($payload['propertyName'])) {
+            return (string) $payload['propertyName'];
+        }
+
+        $manifest = $manifestContext['manifest'];
+
+        if ($manifest instanceof Manifest && $manifest->mode === 'hospitality') {
+            return $manifest->operator;
+        }
+
+        $hotelName = data_get($manifestContext['hotelManifest'], 'hotelName');
+
+        if (is_string($hotelName) && $hotelName !== '') {
+            return $hotelName;
+        }
+
+        $operator = data_get($manifestSnapshot, 'operator');
+
+        return is_string($operator) ? $operator : null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function roomFor(array $payload, ?FieldCheck $fieldCheck): ?string
+    {
+        $room = $payload['room'] ?? $payload['seat'] ?? $this->roomFromCheck($fieldCheck, $payload);
+
+        return is_scalar($room) ? (string) $room : null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function checkpointFor(array $payload, Officer $officer): string
+    {
+        return (string) ($payload['checkpoint'] ?? $payload['place'] ?? $payload['location'] ?? data_get($officer, 'dutyPoint.name') ?? 'Checkpoint');
+    }
+
+    private function routeFor(?Manifest $manifest, ?RoadManifest $roadManifest): ?string
+    {
+        if ($manifest !== null) {
+            return $manifest->route_origin.' → '.$manifest->route_destination;
+        }
+
+        if ($roadManifest === null) {
+            return null;
+        }
+
+        $origin = data_get($roadManifest, 'trip.from') ?? data_get($roadManifest, 'trip.departureRegion.name');
+        $destination = data_get($roadManifest, 'trip.to') ?? data_get($roadManifest, 'trip.destinationRegion.name');
+        $route = trim(($origin ?? '').' → '.($destination ?? ''), ' →');
+
+        return $route === '' ? null : $route;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @param  array<string, mixed>  $manifestContext
+     * @param  array<string, mixed>|null  $manifestSnapshot
+     * @return array<string, mixed>
+     */
+    private function buildReportMetadata(array $payload, array $manifestContext, string $checkpoint, ?string $propertyName, ?string $room, bool $vehicleLevel, ?array $manifestSnapshot): array
+    {
+        $metadata = [
+            'seat' => $payload['seat'] ?? null,
+            'seatId' => $payload['seatId'] ?? null,
+            'room' => $room,
+            'fieldCheckId' => $payload['fieldCheckId'] ?? null,
+            'localId' => $payload['localId'] ?? null,
+            'offline' => (bool) ($payload['saveOffline'] ?? false),
+            'actionTaken' => $payload['actionTaken'] ?? null,
+            'vehicleType' => $payload['vehicleType'] ?? $this->reportVehicleType($manifestContext),
+            'subjectName' => $payload['subjectName'] ?? null,
+            'checkpoint' => $checkpoint,
+            'propertyName' => $propertyName,
+            'scope' => $vehicleLevel && $manifestContext['hasManifest'] ? 'vehicle' : 'incident',
+        ];
+
+        if ($manifestSnapshot !== null) {
+            $metadata['manifest'] = $manifestSnapshot;
+        }
+
+        return $metadata;
+    }
+
+    /**
+     * @param  array<string, mixed>  $manifestContext
+     */
+    private function reportVehicleType(array $manifestContext): ?string
+    {
+        $manifest = $manifestContext['manifest'];
+
+        if ($manifest instanceof Manifest) {
+            return $manifest->mode === 'hospitality' ? null : ($manifest->vehicle_type ?? $manifest->operator);
+        }
+
+        if ($manifestContext['roadManifest'] instanceof RoadManifest) {
+            return $manifestContext['vehicleName'] ?? $manifestContext['vehicleTypeName'];
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @param  array<string, mixed>  $context
+     */
+    private function storeIncident(array $payload, Officer $officer, array $context): Incident
+    {
+        return Incident::create([
+            'id' => 'inc_'.Str::lower((string) Str::ulid()),
+            'incident_number' => $this->nextIncidentNumber(),
+            'title' => $payload['title'] ?? Str::headline((string) $context['category']).' report',
+            'type' => $context['category'],
+            'category' => $context['category'],
+            'severity' => $context['severity'],
+            'status' => $context['status'],
+            'report_state' => $context['reportState'],
+            'summary' => $payload['note'] ?? $payload['summary'] ?? null,
+            'manifest_id' => $context['manifestId'],
+            'alert_id' => null,
+            'watchlist_entry_id' => $payload['watchlistEntryId'] ?? null,
+            'location' => $context['checkpoint'],
+            'duty_point_id' => $payload['dutyPointId'] ?? $officer->duty_point_id,
+            'state_code' => $officer->state_code,
+            'lga_id' => $officer->lga_id,
+            'reporter_name' => $officer->full_name,
+            'reported_by' => $officer->id,
+            'responder_officer_id' => $payload['assigneeId'] ?? null,
+            'reported_at' => now(),
+            'occurred_at' => isset($payload['occurredAt']) ? Carbon::parse($payload['occurredAt']) : now(),
+            'gps_latitude' => $payload['gpsLatitude'] ?? null,
+            'gps_longitude' => $payload['gpsLongitude'] ?? null,
+            'linked_vehicle' => $payload['linkedVehicle'] ?? $context['vehicleRegistration'] ?? $context['vehiclePlate'],
+            'client_report_id' => $payload['clientReportId'] ?? null,
+            'signed_at' => $context['offline'] ? null : now(),
+            'signed_by' => $context['offline'] ? null : $officer->id,
+            'metadata' => $context['metadata'],
+        ]);
+    }
+
+    private function recordCreatedEvent(Incident $incident, Officer $officer): void
+    {
+        IncidentEvent::create([
+            'incident_id' => $incident->id,
+            'event_type' => 'created',
+            'description' => 'Report filed by '.$officer->full_name.'.',
+            'actor_name' => $officer->full_name,
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function storeEvidence(Incident $incident, array $payload, Officer $officer): void
+    {
+        foreach ((array) ($payload['evidence'] ?? []) as $evidence) {
+            if (! is_array($evidence) || empty($evidence['fileUrl'])) {
+                continue;
+            }
+
+            $this->createAttachment($incident, [
+                'type' => $evidence['type'] ?? 'photo',
+                'fileUrl' => $evidence['fileUrl'],
+                'fileSize' => $evidence['fileSize'] ?? null,
+                'durationSeconds' => $evidence['durationSeconds'] ?? null,
+            ], $officer);
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $context
+     */
+    private function escalateReport(Incident $incident, array $context): void
+    {
+        $subjectId = $context['manifestId'];
+        $mode = $context['manifestMode'];
+
+        if ($context['roadManifest'] !== null) {
+            $subjectId ??= 'road_'.$context['roadManifest']->id;
+            $mode ??= 'road';
+        }
+
+        $subjectId ??= $incident->id;
+
+        $alert = Alert::create([
+            'id' => 'al_'.Str::lower((string) Str::ulid()),
+            'alert_number' => $this->nextAlertNumber(),
+            'type' => 'critical',
+            'title' => $incident->title,
+            'summary' => $incident->summary,
+            'subject_type' => $context['hasManifest'] ? 'vehicle' : 'incident',
+            'subject_id' => $subjectId,
+            'manifest_id' => $context['manifestId'],
+            'confidence' => null,
+            'mode' => $mode,
+            'route' => $context['route'],
+            'duty_point_id' => $incident->duty_point_id,
+            'state_code' => $incident->state_code,
+            'lga_id' => $incident->lga_id,
+            'status' => 'escalated',
+            'sla_seconds' => 120,
+            'detected_at' => now(),
+            'verified_at' => now(),
+            'match_rule' => $context['hasManifest'] ? 'Field vehicle report' : 'Field incident report',
+            'metadata' => [
+                'incidentId' => $incident->id,
+                'source' => 'field_report',
+                'scope' => $context['hasManifest'] ? 'vehicle' : 'incident',
+                'category' => $context['category'],
+            ],
+        ]);
+
+        $hold = $this->holdActiveCheck($incident, $context, $alert);
+
+        $incident->forceFill([
+            'alert_id' => $alert->id,
+            'metadata' => array_merge($incident->metadata ?? [], [
+                'alertId' => $alert->id,
+                'alertNumber' => $alert->alert_number,
+                'hold' => $hold,
+            ]),
+        ])->save();
+    }
+
+    /**
+     * @param  array<string, mixed>  $context
+     * @return array<string, mixed>|null
+     */
+    private function holdActiveCheck(Incident $incident, array $context, Alert $alert): ?array
+    {
+        $manifest = $context['manifest'];
+
+        if (! $manifest instanceof Manifest) {
+            return null;
+        }
+
+        $activeCheck = FieldCheck::query()
+            ->where('manifest_id', $manifest->id)
+            ->whereIn('status', ['in_progress', 'ready', 'on_hold'])
+            ->latest('started_at')
+            ->first();
+
+        if ($activeCheck === null) {
+            return null;
+        }
+
+        $activeCheck->forceFill([
+            'status' => 'on_hold',
+            'hold_at' => $activeCheck->hold_at ?? now(),
+            'hold_reason' => $context['category'],
+            'ops_alert_reference' => $alert->alert_number,
+            'incident_id' => $incident->id,
+        ])->save();
+
+        return [
+            'held' => true,
+            'checkId' => $activeCheck->id,
+            'heldAt' => $activeCheck->hold_at?->toIso8601String(),
+            'reason' => $context['category'],
+            'opsAlertReference' => $alert->alert_number,
+        ];
     }
 
     /**
@@ -314,6 +545,7 @@ class EmfFieldReportService
         $incident->forceFill([
             'signed_at' => now(),
             'signed_by' => $officer->id,
+            'status' => $incident->status === 'unsig' ? 'acknowledged' : $incident->status,
             'report_state' => $incident->report_state === 'queued' ? 'open' : $incident->report_state,
         ])->save();
 
@@ -438,23 +670,92 @@ class EmfFieldReportService
     }
 
     /**
+     * @param  array<string, mixed>|null  $hotelManifest
+     * @return array<string, mixed>|null
+     */
+    private function manifestSnapshot(?Manifest $manifest, ?RoadManifest $roadManifest, ?array $hotelManifest, ?FieldCheck $fieldCheck): ?array
+    {
+        if ($manifest !== null) {
+            return [
+                'manifestId' => $manifest->id,
+                'manifestNumber' => $manifest->manifest_number,
+                'vehicleRegistration' => $manifest->vehicle_registration,
+                'mode' => $manifest->mode,
+                'operator' => $manifest->operator,
+                'vehicleType' => $manifest->vehicle_type,
+                'propertyType' => $manifest->property_type,
+            ];
+        }
+
+        if ($roadManifest !== null) {
+            $roadManifest->loadMissing(['trip.vehicle', 'trip.transitCompany']);
+            $vehicle = data_get($roadManifest, 'trip.vehicle');
+
+            return [
+                'manifestId' => 'road_'.$roadManifest->id,
+                'manifestNumber' => data_get($roadManifest, 'trip.uuid'),
+                'vehicleRegistration' => data_get($vehicle, 'plate_no'),
+                'mode' => 'road',
+                'operator' => data_get($roadManifest, 'trip.transitCompany.name') ?? data_get($vehicle, 'company.name'),
+                'vehicleType' => data_get($vehicle, 'name') ?? data_get($vehicle, 'type'),
+                'propertyType' => null,
+            ];
+        }
+
+        if ($hotelManifest !== null) {
+            return [
+                'manifestId' => 'htl_'.($hotelManifest['id'] ?? ''),
+                'manifestNumber' => $hotelManifest['manifestNumber'] ?? null,
+                'vehicleRegistration' => null,
+                'mode' => 'hospitality',
+                'operator' => $hotelManifest['hotelName'] ?? null,
+                'vehicleType' => null,
+                'propertyType' => $hotelManifest['category'] ?? null,
+            ];
+        }
+
+        $checkManifest = data_get($fieldCheck, 'metadata.manifest');
+
+        if (! is_array($checkManifest)) {
+            return null;
+        }
+
+        return [
+            'manifestId' => $checkManifest['manifestId'] ?? null,
+            'manifestNumber' => $checkManifest['manifestNumber'] ?? null,
+            'vehicleRegistration' => $checkManifest['vehicleRegistration'] ?? null,
+            'mode' => $checkManifest['mode'] ?? null,
+            'operator' => $checkManifest['operator'] ?? null,
+            'vehicleType' => $checkManifest['vehicleType'] ?? null,
+            'propertyType' => $checkManifest['propertyType'] ?? null,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function roomFromCheck(?FieldCheck $fieldCheck, array $payload): ?string
+    {
+        if ($fieldCheck === null || empty($payload['seatId'])) {
+            return null;
+        }
+
+        $room = FieldCheckSeat::query()
+            ->where('field_check_id', $fieldCheck->id)
+            ->whereKey((string) $payload['seatId'])
+            ->value('seat');
+
+        return is_string($room) ? $room : null;
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function contract(Incident $incident, bool $detail = false): array
     {
         $metadata = $incident->metadata ?? [];
-        $stateLabel = match ($incident->report_state) {
-            'queued', 'saved_offline' => 'Saved offline',
-            'escalated' => 'Escalated to Ops',
-            'under_investigation' => 'Under investigation',
-            'signing' => 'Signing',
-            'closed' => 'Closed',
-            default => 'Open',
-        };
         $manifest = $incident->manifest;
-        $subjectPassenger = $manifest && ! empty($metadata['seat'])
-            ? $manifest->passengers->firstWhere('seat', $metadata['seat'])
-            : null;
+        $manifestPayload = $this->contractManifest($incident, $metadata, $detail);
 
         $data = [
             'reportId' => $incident->id,
@@ -463,21 +764,21 @@ class EmfFieldReportService
             'category' => $incident->category,
             'type' => $incident->type,
             'severity' => $incident->severity,
-            'status' => $incident->status,
+            'status' => $this->contractStatus($incident),
             'reportState' => $incident->report_state,
-            'statusLabel' => $stateLabel,
+            'statusLabel' => $this->statusLabelFor((string) $incident->report_state),
             'summary' => $incident->summary,
             'reportSummary' => $incident->summary ?? $incident->title,
             'location' => $incident->location,
             'checkpoint' => $metadata['checkpoint'] ?? $incident->location,
             'place' => $metadata['checkpoint'] ?? $incident->location,
             'vehicle' => $incident->linked_vehicle,
-            'vehicleType' => $metadata['vehicleType'] ?? (data_get($manifest, 'mode') === 'hospitality' ? null : (data_get($manifest, 'vehicle_type') ?? data_get($manifest, 'operator'))),
-            'propertyType' => data_get($manifest, 'property_type'),
-            'subjectName' => $metadata['subjectName'] ?? $subjectPassenger?->full_name,
-            'propertyName' => $metadata['propertyName'] ?? (data_get($manifest, 'mode') === 'hospitality' ? data_get($manifest, 'operator') : null),
+            'vehicleType' => $this->contractVehicleType($metadata, $manifest, $manifestPayload),
+            'propertyType' => data_get($manifest, 'property_type') ?? data_get($manifestPayload, 'propertyType'),
+            'subjectName' => $this->contractSubjectName($metadata, $manifest),
+            'propertyName' => $this->contractPropertyName($metadata, $manifest, $manifestPayload),
             'seat' => $metadata['seat'] ?? null,
-            'room' => $metadata['room'] ?? $metadata['seat'] ?? null,
+            'room' => $this->contractRoom($metadata, $detail),
             'scope' => $metadata['scope'] ?? 'incident',
             'alertId' => $incident->alert_id,
             'alertNumber' => $incident->alert?->alert_number,
@@ -487,7 +788,29 @@ class EmfFieldReportService
             'reportedAt' => $incident->reported_at->toIso8601String(),
             'occurredAt' => $incident->occurred_at?->toIso8601String(),
             'savedOffline' => $incident->report_state === 'queued',
-            'manifest' => $manifest ? [
+            'manifest' => $manifestPayload,
+            'evidenceCount' => $incident->attachments->count(),
+            'locked' => $incident->signed_at !== null,
+            'actions' => $incident->signed_at === null ? ['sign', 'add_note', 'add_evidence'] : ['add_note', 'add_evidence'],
+        ];
+
+        if ($detail) {
+            $this->attachDetail($incident, $data);
+        }
+
+        return $data;
+    }
+
+    /**
+     * @param  array<string, mixed>  $metadata
+     * @return array<string, mixed>|null
+     */
+    private function contractManifest(Incident $incident, array $metadata, bool $detail): ?array
+    {
+        $manifest = $incident->manifest;
+
+        if ($manifest !== null) {
+            return [
                 'manifestId' => $manifest->id,
                 'manifestNumber' => $manifest->manifest_number,
                 'vehicleRegistration' => $manifest->vehicle_registration,
@@ -495,40 +818,175 @@ class EmfFieldReportService
                 'operator' => $manifest->operator,
                 'vehicleType' => $manifest->vehicle_type,
                 'propertyType' => $manifest->property_type,
-            ] : null,
-            'evidenceCount' => $incident->attachments->count(),
-            'locked' => $incident->signed_at !== null,
-            'actions' => $incident->signed_at === null ? ['sign', 'add_note', 'add_evidence'] : ['add_note', 'add_evidence'],
-        ];
-
-        if ($detail) {
-            $data['whatHappened'] = $incident->summary;
-            $data['evidence'] = $incident->attachments->map(fn (IncidentAttachment $attachment): array => [
-                'attachmentId' => $attachment->id,
-                'type' => $attachment->attachment_type,
-                'fileUrl' => URL::temporarySignedRoute('emf.field.media.attachment', now()->addMinutes(15), ['attachment' => $attachment->id]),
-                'fileSize' => $attachment->file_size,
-                'durationSeconds' => $attachment->duration_seconds,
-                'createdAt' => $attachment->created_at?->toIso8601String(),
-            ])->values()->all();
-            $data['timeline'] = $incident->events->sortBy('created_at')->map(fn (IncidentEvent $event): array => [
-                'type' => $event->event_type,
-                'description' => $event->description,
-                'actor' => $event->actor_name,
-                'at' => $event->created_at->toIso8601String(),
-            ])->values()->all();
-            $data['reportLink'] = $incident->incident_number;
-            $data['vehicleAlert'] = $incident->alert ? [
-                'alertId' => $incident->alert->id,
-                'alertNumber' => $incident->alert->alert_number,
-                'type' => $incident->alert->type,
-                'status' => $incident->alert->status,
-                'scope' => $incident->alert->subject_type,
-                'detectedAt' => $incident->alert->detected_at?->toIso8601String(),
-            ] : null;
+            ];
         }
 
-        return $data;
+        $snapshot = is_array($metadata['manifest'] ?? null) ? $metadata['manifest'] : null;
+
+        if ($snapshot !== null) {
+            return $snapshot;
+        }
+
+        if (! $detail || empty($metadata['fieldCheckId'])) {
+            return null;
+        }
+
+        $checkManifest = data_get(FieldCheck::query()->find((string) $metadata['fieldCheckId']), 'metadata.manifest');
+
+        if (! is_array($checkManifest)) {
+            return null;
+        }
+
+        return [
+            'manifestId' => $checkManifest['manifestId'] ?? null,
+            'manifestNumber' => $checkManifest['manifestNumber'] ?? null,
+            'vehicleRegistration' => $checkManifest['vehicleRegistration'] ?? null,
+            'mode' => $checkManifest['mode'] ?? null,
+            'operator' => $checkManifest['operator'] ?? null,
+            'vehicleType' => $checkManifest['vehicleType'] ?? null,
+            'propertyType' => $checkManifest['propertyType'] ?? null,
+        ];
+    }
+
+    private function contractStatus(Incident $incident): string
+    {
+        if ($incident->signed_at !== null && $incident->status === 'unsig') {
+            return 'acknowledged';
+        }
+
+        return $incident->status;
+    }
+
+    private function statusLabelFor(string $reportState): string
+    {
+        return match ($reportState) {
+            'queued', 'saved_offline' => 'Saved offline',
+            'escalated' => 'Escalated to Ops',
+            'under_investigation' => 'Under investigation',
+            'signing' => 'Signing',
+            'closed' => 'Closed',
+            default => 'Open',
+        };
+    }
+
+    /**
+     * @param  array<string, mixed>  $metadata
+     * @param  array<string, mixed>|null  $manifestPayload
+     */
+    private function contractVehicleType(array $metadata, ?Manifest $manifest, ?array $manifestPayload): ?string
+    {
+        if (! empty($metadata['vehicleType'])) {
+            return (string) $metadata['vehicleType'];
+        }
+
+        if (data_get($manifestPayload, 'mode') === 'hospitality') {
+            return null;
+        }
+
+        $type = data_get($manifest, 'vehicle_type') ?? data_get($manifest, 'operator') ?? data_get($manifestPayload, 'vehicleType');
+
+        return is_string($type) && $type !== '' ? $type : null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $metadata
+     */
+    private function contractSubjectName(array $metadata, ?Manifest $manifest): ?string
+    {
+        if (! empty($metadata['subjectName'])) {
+            return (string) $metadata['subjectName'];
+        }
+
+        if ($manifest === null || empty($metadata['seat'])) {
+            return null;
+        }
+
+        $name = data_get($manifest->passengers->firstWhere('seat', $metadata['seat']), 'full_name');
+
+        return is_string($name) ? $name : null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $metadata
+     * @param  array<string, mixed>|null  $manifestPayload
+     */
+    private function contractPropertyName(array $metadata, ?Manifest $manifest, ?array $manifestPayload): ?string
+    {
+        if (! empty($metadata['propertyName'])) {
+            return (string) $metadata['propertyName'];
+        }
+
+        $operator = data_get($manifestPayload, 'operator');
+
+        if (is_string($operator) && $operator !== '') {
+            return $operator;
+        }
+
+        if ($manifest !== null && $manifest->mode === 'hospitality') {
+            return $manifest->operator;
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $metadata
+     */
+    private function contractRoom(array $metadata, bool $detail): ?string
+    {
+        $room = $metadata['room'] ?? $metadata['seat'] ?? null;
+
+        if ($room !== null) {
+            return (string) $room;
+        }
+
+        if (! $detail || empty($metadata['fieldCheckId']) || empty($metadata['seatId'])) {
+            return null;
+        }
+
+        $check = FieldCheck::query()->find((string) $metadata['fieldCheckId']);
+
+        if ($check === null) {
+            return null;
+        }
+
+        $seatRoom = FieldCheckSeat::query()
+            ->where('field_check_id', $check->id)
+            ->whereKey((string) $metadata['seatId'])
+            ->value('seat');
+
+        return is_string($seatRoom) ? $seatRoom : null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private function attachDetail(Incident $incident, array &$data): void
+    {
+        $data['whatHappened'] = $incident->summary;
+        $data['evidence'] = $incident->attachments->map(fn (IncidentAttachment $attachment): array => [
+            'attachmentId' => $attachment->id,
+            'type' => $attachment->attachment_type,
+            'fileUrl' => URL::temporarySignedRoute('emf.field.media.attachment', now()->addMinutes(15), ['attachment' => $attachment->id]),
+            'fileSize' => $attachment->file_size,
+            'durationSeconds' => $attachment->duration_seconds,
+            'createdAt' => $attachment->created_at?->toIso8601String(),
+        ])->values()->all();
+        $data['timeline'] = $incident->events->sortBy('created_at')->map(fn (IncidentEvent $event): array => [
+            'type' => $event->event_type,
+            'description' => $event->description,
+            'actor' => $event->actor_name,
+            'at' => $event->created_at->toIso8601String(),
+        ])->values()->all();
+        $data['reportLink'] = $incident->incident_number;
+        $data['vehicleAlert'] = $incident->alert ? [
+            'alertId' => $incident->alert->id,
+            'alertNumber' => $incident->alert->alert_number,
+            'type' => $incident->alert->type,
+            'status' => $incident->alert->status,
+            'scope' => $incident->alert->subject_type,
+            'detectedAt' => $incident->alert->detected_at?->toIso8601String(),
+        ] : null;
     }
 
     private function nextIncidentNumber(): string
