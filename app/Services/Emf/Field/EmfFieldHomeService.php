@@ -55,6 +55,10 @@ class EmfFieldHomeService
                 ['key' => 'report_incident', 'label' => 'Report incident', 'subtitle' => 'Problem at your post'],
                 ['key' => 'call_ops_room', 'label' => 'Call ops room', 'subtitle' => $officer->ops_room ?? 'State command operations room', 'phone' => $officer->ops_room ?? config('emf.field.ops_room_phone')],
             ],
+            'opsRoom' => [
+                'name' => $point?->name ?? 'State command operations room',
+                'phone' => $officer->ops_room ?? config('emf.field.ops_room_phone'),
+            ],
             'alerts' => [
                 'active' => (clone $activeAlerts)->whereIn('status', ['open', 'acknowledged', 'assigned', 'escalated'])->count(),
                 'resolved' => (clone $activeAlerts)->whereIn('status', ['dismissed', 'closed'])->count(),

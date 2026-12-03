@@ -47,7 +47,7 @@ class AlertController extends EmfApiController
         $officer = $this->officer($request);
         $this->guardState($alert->state_code, $officer);
         $validated = $request->validate([
-            'outcome' => ['required', 'in:cleared,interrupted,withdrawn'],
+            'outcome' => ['required', 'in:cleared,interrupted,withdrawn,guest_not_found'],
             'note' => ['nullable', 'string', 'max:2000'],
         ]);
 

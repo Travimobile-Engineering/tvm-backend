@@ -56,6 +56,7 @@ class EmfFieldAccountService
                 'lga' => $officer->lga?->name,
                 'reportsTo' => $officer->reports_to,
                 'opsRoom' => $officer->ops_room ?? 'State command operations room',
+                'opsRoomPhone' => $officer->ops_room ?? config('emf.field.ops_room_phone'),
                 'mustChangePassword' => $officer->must_change_password,
                 'activatedAt' => $officer->activated_at?->toIso8601String(),
                 'shiftStart' => $officer->dutyPoint?->shift_start,

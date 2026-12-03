@@ -163,7 +163,8 @@ class EmfFieldHotelService
         $tab = (string) ($filters['tab'] ?? 'all');
         $search = trim((string) ($filters['search'] ?? ''));
 
-        $guests = $manifest->passengers->map(fn (ManifestPassenger $passenger): array => $this->guest($passenger));
+        $guests = $manifest->passengers->map(fn (ManifestPassenger $passenger): array => $this->presenter->passenger($passenger));
+        $needsAction = static fn (array $guest): bool => in_array($guest['verdict'], ['flagged', 'mismatch', 'unverified'], true);
         $filtered = $guests
             ->when($search !== '', function (Collection $collection) use ($search): Collection {
                 $needle = Str::lower($search);
@@ -172,20 +173,27 @@ class EmfFieldHotelService
                     || str_contains(Str::lower((string) $guest['room']), $needle)
                     || str_contains((string) $guest['ninMasked'], $search));
             })
-            ->when($tab === 'need_action', fn (Collection $collection): Collection => $collection->where('status', 'need_action'))
-            ->when($tab === 'verified', fn (Collection $collection): Collection => $collection->where('status', 'verified'))
+            ->when($tab === 'need_action', fn (Collection $collection): Collection => $collection->filter($needsAction))
+            ->when($tab === 'verified', fn (Collection $collection): Collection => $collection->filter(
+                static fn (array $guest): bool => $guest['verdict'] === 'clear' && $guest['checkedAt'] !== null
+            ))
             ->values();
+
+        $listed = $guests->count();
 
         return [
             'manifest' => $this->presenter->manifest($manifest),
             'tab' => $tab,
             'counts' => [
-                'all' => $guests->count(),
-                'needAction' => $guests->where('status', 'need_action')->count(),
-                'verified' => $guests->where('status', 'verified')->count(),
-                'pending' => $guests->where('status', 'pending')->count(),
+                'all' => $listed,
+                'guests' => $listed,
+                'listed' => $listed,
+                'needAction' => $guests->filter($needsAction)->count(),
+                'verified' => $guests->filter(static fn (array $guest): bool => $guest['verdict'] === 'clear' && $guest['checkedAt'] !== null)->count(),
+                'pending' => $guests->filter(static fn (array $guest): bool => $guest['verdict'] === 'clear' && $guest['checkedAt'] === null)->count(),
             ],
             'data' => $filtered->all(),
+            'passengers' => $filtered->all(),
         ];
     }
 
@@ -237,40 +245,6 @@ class EmfFieldHotelService
     }
 
     /**
-     * @return array<string, mixed>
-     */
-    public function guest(ManifestPassenger $passenger): array
-    {
-        $status = 'pending';
-        if (in_array($passenger->verdict, ['flagged', 'mismatch', 'unverified'], true)) {
-            $status = 'need_action';
-        } elseif ($passenger->verdict === 'clear' && $passenger->checked_at !== null) {
-            $status = 'verified';
-        }
-
-        return [
-            'guestId' => $passenger->id,
-            'passengerId' => $passenger->id,
-            'room' => $passenger->room ?? $passenger->seat,
-            'fullName' => $passenger->full_name,
-            'initials' => $this->initials($passenger->full_name),
-            'status' => $status,
-            'verdict' => $passenger->verdict,
-            'reason' => $passenger->verdict !== 'clear' ? 'nin_check' : null,
-            'note' => null,
-            'photoUrl' => $passenger->photo_url,
-            'age' => $passenger->dob?->age,
-            'sex' => $passenger->sex,
-            'ninMasked' => $this->mask($passenger->nin),
-            'phoneMasked' => $this->mask($passenger->phone),
-            'checkInAt' => $passenger->check_in_at?->toIso8601String(),
-            'checkOutAt' => $passenger->check_out_at?->toIso8601String(),
-            'checkedAt' => $passenger->checked_at?->toIso8601String(),
-            'badge' => $passenger->verdict === 'flagged' || $passenger->verdict === 'mismatch' ? 'flag' : null,
-        ];
-    }
-
-    /**
      * Shape a hotel-management manifest into the field search contract.
      *
      * @param  array{manifest: array<string, mixed>, guests: list<array<string, mixed>>}  $payload
@@ -284,15 +258,31 @@ class EmfFieldHotelService
         $address = $manifest['hotelAddress'] ?? null;
         $category = $manifest['category'] ?? null;
         $listed = (int) ($manifest['totalGuests'] ?? 0) ?: count($guests);
+        $manifestNumber = $manifest['manifestNumber'] ?? null;
 
         return [
             'manifestId' => 'htl_'.($manifest['id'] ?? ''),
-            'manifestNumber' => $manifest['manifestNumber'] ?? null,
+            'manifestNumber' => $manifestNumber,
+            'reference' => $manifestNumber,
+            'manifestType' => 'hospitality',
             'mode' => 'hospitality',
             'operator' => $hotelName,
+            'hotelName' => $hotelName,
+            'hotel' => [
+                'hotelId' => self::hotelId($hotelName),
+                'name' => $hotelName,
+                'address' => $address,
+                'category' => $category,
+                'roomCount' => $listed,
+                'guestCount' => $listed,
+            ],
+            'submittedAt' => $manifest['submittedAt'] ?? null,
             'vehicleRegistration' => null,
             'vehicleType' => null,
             'propertyType' => $category,
+            'category' => $category,
+            'guestCount' => $listed,
+            'roomCount' => $listed,
             'driverName' => null,
             'route' => [
                 'origin' => $address,
@@ -338,46 +328,88 @@ class EmfFieldHotelService
     {
         $name = (string) ($guest['fullName'] ?? '');
         $room = $guest['room'] ?? null;
+        $sex = $guest['sex'] ?? null;
+        $photoUrl = $guest['photoUrl'] ?? null;
+        $ninMasked = $guest['ninMasked'] ?? $this->mask($guest['nin'] ?? null);
+        $phoneMasked = $guest['phoneMasked'] ?? $this->mask($guest['phone'] ?? null);
+        $checkInAt = $guest['checkInAt'] ?? null;
+        $checkOutAt = $guest['checkOutAt'] ?? null;
+        $checkInDate = $guest['checkInDate'] ?? $this->datePart($checkInAt);
+        $checkInTime = $guest['checkInTime'] ?? $this->timePart($checkInAt);
+        $status = (string) ($guest['verificationState'] ?? 'unverified');
 
         return [
             'passengerId' => 'pax_htl_'.($guest['id'] ?? ''),
+            'guestId' => 'pax_htl_'.($guest['id'] ?? ''),
             'seat' => $room,
             'room' => $room,
             'fullName' => $name,
+            'guestName' => $name,
+            'name' => $name,
             'initials' => $this->initials($name),
-            'photoUrl' => null,
-            'age' => null,
-            'sex' => null,
+            'photoUrl' => $photoUrl,
+            'age' => $guest['age'] ?? null,
+            'sex' => $sex,
             'verdict' => 'unverified',
-            'status' => 'pending',
-            'ninMasked' => null,
-            'phoneMasked' => null,
+            'status' => $status,
+            'verificationState' => $status,
+            'verification' => $status,
+            'ninMasked' => $ninMasked,
+            'phoneMasked' => $phoneMasked,
+            'checkInAt' => $checkInAt,
+            'checkInDate' => $checkInDate,
+            'checkInTime' => $checkInTime,
+            'checkOutAt' => $checkOutAt,
+            'checkOutDate' => $guest['checkOutDate'] ?? $this->datePart($checkOutAt),
             'checkedAt' => null,
-            'checkInAt' => $guest['checkInAt'] ?? null,
-            'checkOutAt' => $guest['checkOutAt'] ?? null,
-            'actions' => ['confirm', 'flag', 'escalate', 'reveal'],
+            'booking' => [
+                'fullName' => $name,
+                'sex' => $sex,
+                'dob' => $guest['dob'] ?? null,
+            ],
+            'actions' => ['flag', 'reveal'],
             'identity' => [
-                'manifestRecord' => [
+                'record' => [
+                    'fullName' => $name,
                     'name' => $name,
-                    'dob' => null,
-                    'sex' => null,
-                    'phone' => null,
-                    'photoUrl' => null,
+                    'sex' => $sex,
+                    'dob' => $guest['dob'] ?? null,
+                    'dateOfBirth' => $guest['dob'] ?? null,
+                    'phoneMasked' => $phoneMasked,
+                    'photoUrl' => $photoUrl,
+                ],
+                'manifestRecord' => [
+                    'fullName' => $name,
+                    'name' => $name,
+                    'dob' => $guest['dob'] ?? null,
+                    'dateOfBirth' => $guest['dob'] ?? null,
+                    'sex' => $sex,
+                    'phone' => $guest['phone'] ?? null,
+                    'phoneMasked' => $phoneMasked,
+                    'photoUrl' => $photoUrl,
                     'room' => $room,
+                    'checkInAt' => $checkInAt,
+                    'checkOutAt' => $checkOutAt,
                 ],
                 'ninRecord' => [
+                    'fullName' => $name,
                     'name' => $name,
-                    'dob' => null,
-                    'sex' => null,
-                    'phone' => null,
-                    'photoUrl' => null,
+                    'dob' => $guest['dob'] ?? null,
+                    'dateOfBirth' => $guest['dob'] ?? null,
+                    'sex' => $sex,
+                    'phone' => $guest['phone'] ?? null,
+                    'phoneMasked' => $phoneMasked,
+                    'photoUrl' => $photoUrl,
                 ],
                 'matches' => [
                     'name' => true,
-                    'dob' => true,
                     'sex' => true,
-                    'phone' => true,
                 ],
+                'age' => $guest['age'] ?? null,
+                'sex' => $sex,
+                'ninMasked' => $ninMasked,
+                'photoUrl' => $photoUrl,
+                'verifiedAt' => null,
             ],
         ];
     }
@@ -456,5 +488,23 @@ class EmfFieldHotelService
         }
 
         return str_repeat('•', max(0, strlen($value) - 4)).substr($value, -4);
+    }
+
+    private function datePart(?string $value): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        return substr($value, 0, 10);
+    }
+
+    private function timePart(?string $value): ?string
+    {
+        if ($value === null || ! str_contains($value, 'T')) {
+            return null;
+        }
+
+        return substr($value, 11, 5);
     }
 }

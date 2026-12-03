@@ -162,11 +162,13 @@ class EmfFieldCheckService
                     'identity_snapshot' => [
                         'name' => $guest['fullName'] ?? null,
                         'sex' => $guest['sex'] ?? null,
-                        'dob' => null,
-                        'phone' => null,
+                        'dob' => $guest['dob'] ?? null,
+                        'phone' => $guest['phone'] ?? null,
                         'nin' => null,
+                        'ninMasked' => $guest['ninMasked'] ?? null,
                         'photoUrl' => $guest['photoUrl'] ?? null,
                         'confidence' => null,
+                        'age' => $guest['age'] ?? null,
                         'room' => $room,
                         'checkInAt' => $guest['checkInAt'] ?? null,
                         'checkOutAt' => $guest['checkOutAt'] ?? null,
@@ -302,7 +304,8 @@ class EmfFieldCheckService
         $seat = $this->seat($check, $passenger);
         $category = (string) $payload['category'];
         $severity = (string) ($payload['severity'] ?? 'high');
-        $actionTaken = (string) ($payload['actionTaken'] ?? 'vehicle_detained');
+        $hospitality = $this->isHospitalityCheck($check);
+        $actionTaken = (string) ($payload['actionTaken'] ?? ($hospitality ? 'held_at_front_desk' : 'vehicle_detained'));
         $reference = $this->escalationReference();
         $manifest = $check->manifest;
 
@@ -382,7 +385,11 @@ class EmfFieldCheckService
             'incidentId' => $incident->id,
             'incidentNumber' => $incident->incident_number,
             'opsRoom' => $officer->ops_room ?? 'State command operations room',
-            'instructions' => [
+            'instructions' => $hospitality ? [
+                'Keep the guest at the front desk where you can see them.',
+                'Do not let the guest leave the property or return to the room alone.',
+                'The ops room will call you within 5 minutes.',
+            ] : [
                 'Keep the bus at the checkpoint.',
                 'Keep seat '.$seat->seat.' in sight. Do not release or question them further.',
                 'The ops room will call you within 5 minutes.',
@@ -840,6 +847,9 @@ class EmfFieldCheckService
         $manifest = $check->manifest;
         $passenger = $seat->passenger;
         $snapshot = (array) ($seat->identity_snapshot ?? []);
+        $snapshotManifest = data_get($check, 'metadata.manifest');
+        $snapshotManifest = is_array($snapshotManifest) ? $snapshotManifest : [];
+        $hospitality = $this->isHospitalityCheck($check);
         $type = in_array($reason, ['watchlist_hit', 'suspected_impersonation', 'priority_escalation'], true) || $status === 'critical'
             ? 'critical'
             : 'flagged';
@@ -848,18 +858,18 @@ class EmfFieldCheckService
             'id' => 'al_'.Str::lower((string) Str::ulid()),
             'alert_number' => $this->alertNumber(),
             'type' => $type,
-            'title' => 'Seat '.$seat->seat.' flagged — '.Str::headline($reason),
+            'title' => ($hospitality ? 'Room ' : 'Seat ').$seat->seat.' flagged — '.Str::headline($reason),
             'summary' => $note !== '' ? $note : 'Passenger flagged during field manifest check.',
             'subject_type' => 'passenger',
             'subject_id' => $seat->manifest_passenger_id,
             'manifest_id' => $this->emfManifestId($check),
             'watchlist_entry_id' => $this->watchlistEntryId($seat),
             'confidence' => $passenger instanceof ManifestPassenger ? $passenger->identity_confidence : ($snapshot['confidence'] ?? null),
-            'mode' => $this->manifestMode($manifest),
-            'route' => $this->manifestRoute($manifest),
+            'mode' => $this->manifestMode($manifest) ?? ($snapshotManifest['mode'] ?? ($hospitality ? 'hospitality' : null)),
+            'route' => $this->manifestRoute($manifest) ?? data_get($snapshotManifest, 'property.address') ?? data_get($snapshotManifest, 'route.origin'),
             'duty_point_id' => $check->duty_point_id,
-            'state_code' => $manifest instanceof EmfManifest ? $manifest->state_code : null,
-            'lga_id' => $manifest instanceof EmfManifest ? $manifest->lga_id : null,
+            'state_code' => $manifest instanceof EmfManifest ? $manifest->state_code : $check->officer?->state_code,
+            'lga_id' => $manifest instanceof EmfManifest ? $manifest->lga_id : $check->officer?->lga_id,
             'status' => 'open',
             'sla_seconds' => 120,
             'detected_at' => now(),
@@ -870,6 +880,7 @@ class EmfFieldCheckService
                 'fieldCheckId' => $check->id,
                 'seatId' => $seat->id,
                 'seat' => $seat->seat,
+                'room' => $seat->seat,
                 'flagReason' => $reason,
             ],
         ]);
@@ -933,6 +944,19 @@ class EmfFieldCheckService
             $manifest instanceof RoadManifest => 'road',
             default => null,
         };
+    }
+
+    private function isHospitalityCheck(FieldCheck $check): bool
+    {
+        if ($check->manifest instanceof EmfManifest && $check->manifest->mode === 'hospitality') {
+            return true;
+        }
+
+        if (data_get($check, 'metadata.manifest.mode') === 'hospitality') {
+            return true;
+        }
+
+        return str_starts_with((string) $check->manifest_id, 'htl_');
     }
 
     private function manifestRoute(EmfManifest|RoadManifest|null $manifest): ?string
