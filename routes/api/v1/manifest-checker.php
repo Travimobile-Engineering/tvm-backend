@@ -3,10 +3,12 @@
 use App\Http\Controllers\Api\V1\ManifestChecker\AccessGrantController;
 use App\Http\Controllers\Api\V1\ManifestChecker\AccountRequestController;
 use App\Http\Controllers\Api\V1\ManifestChecker\AlertController;
+use App\Http\Controllers\Api\V1\ManifestChecker\AlertStreamController;
 use App\Http\Controllers\Api\V1\ManifestChecker\AnalyticsController;
 use App\Http\Controllers\Api\V1\ManifestChecker\AuditLogController;
 use App\Http\Controllers\Api\V1\ManifestChecker\AuthController;
 use App\Http\Controllers\Api\V1\ManifestChecker\CaseController;
+use App\Http\Controllers\Api\V1\ManifestChecker\ConsoleController;
 use App\Http\Controllers\Api\V1\ManifestChecker\DashboardController;
 use App\Http\Controllers\Api\V1\ManifestChecker\DutyPointController;
 use App\Http\Controllers\Api\V1\ManifestChecker\ExportController;
@@ -62,10 +64,22 @@ Route::prefix('v1/manifest-checker')->middleware([NpisRequestId::class, 'throttl
 
         /*
         |----------------------------------------------------------------------
+        | Console map, bootstrap and global search
+        |----------------------------------------------------------------------
+        */
+        Route::prefix('console')->middleware('emf.can:dashboard:read')->group(function (): void {
+            Route::get('bootstrap', [ConsoleController::class, 'bootstrap']);
+            Route::get('map/features', [ConsoleController::class, 'mapFeatures']);
+            Route::get('search', [ConsoleController::class, 'search']);
+        });
+
+        /*
+        |----------------------------------------------------------------------
         | Live alerts
         |----------------------------------------------------------------------
         */
         Route::get('alerts', [AlertController::class, 'index'])->middleware('emf.can:alerts:read');
+        Route::get('alerts/stream', AlertStreamController::class)->middleware('emf.can:alerts:read');
         Route::get('alerts/{alert}', [AlertController::class, 'show'])->middleware('emf.can:alerts:read');
         Route::post('alerts/{alert}/acknowledge', [AlertController::class, 'acknowledge'])->middleware('emf.can:alerts:respond');
         Route::post('alerts/{alert}/dismiss', [AlertController::class, 'dismiss'])->middleware('emf.can:alerts:respond');
@@ -187,6 +201,7 @@ Route::prefix('v1/manifest-checker')->middleware([NpisRequestId::class, 'throttl
         Route::get('duty-points', [DutyPointController::class, 'index'])->middleware('emf.can:duty:read');
         Route::post('duty-points', [DutyPointController::class, 'store'])->middleware('emf.can:duty:manage');
         Route::get('duty-points/{dutyPoint}', [DutyPointController::class, 'show'])->middleware('emf.can:duty:read');
+        Route::get('duty-points/{dutyPoint}/summary', [DutyPointController::class, 'summary'])->middleware('emf.can:duty:read');
         Route::put('duty-points/{dutyPoint}', [DutyPointController::class, 'update'])->middleware('emf.can:duty:manage');
         Route::get('duty-roster', [DutyPointController::class, 'roster'])->middleware('emf.can:duty:read');
         Route::post('duty-roster/assign', [DutyPointController::class, 'assign'])->middleware('emf.can:duty:manage');

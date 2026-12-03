@@ -397,6 +397,118 @@ class EmfAccessService
     }
 
     /**
+     * @return array<string, mixed>
+     */
+    public function dutyPointSummary(DutyPoint $point, Officer $viewer): array
+    {
+        $point->loadMissing(['lga', 'state']);
+
+        $today = now()->toDateString();
+        $activeStatuses = (array) config('emf.console.alert_active_statuses', []);
+
+        $roster = DutyRoster::query()
+            ->where('duty_point_id', $point->id)
+            ->whereDate('roster_date', $today)
+            ->with('officer')
+            ->orderBy('shift')
+            ->get();
+
+        $onDuty = Officer::query()
+            ->where('duty_point_id', $point->id)
+            ->where('status', 'on_duty')
+            ->orderBy('full_name')
+            ->get();
+
+        $activeAlertQuery = Alert::query()
+            ->where('duty_point_id', $point->id)
+            ->whereIn('status', $activeStatuses);
+
+        $upcomingQuery = Manifest::query()
+            ->where('duty_point_id', $point->id)
+            ->whereIn('arrival_status', ['scheduled', 'in_transit', 'arrived'])
+            ->whereNull('checked_at');
+
+        $shiftEnd = Carbon::parse($today.' '.$point->shift_end);
+
+        if ($shiftEnd->isPast()) {
+            $shiftEnd->addDay();
+        }
+
+        $canViewOfficers = $viewer->hasPermission('officers:read');
+
+        return [
+            'dutyPointId' => $point->id,
+            'name' => $point->name,
+            'type' => $point->type,
+            'modes' => array_values(array_filter([(string) config("emf.duty_point_modes.{$point->type}", '')])),
+            'status' => $point->status,
+            'stateCode' => $point->state_code,
+            'stateName' => $point->state?->name,
+            'lgaName' => $point->lga?->name,
+            'address' => $point->address,
+            'latitude' => $point->latitude !== null ? (float) $point->latitude : null,
+            'longitude' => $point->longitude !== null ? (float) $point->longitude : null,
+            'shift' => [
+                'start' => $point->shift_start,
+                'end' => $point->shift_end,
+                'label' => $point->shift_start.'-'.$point->shift_end,
+                'endsAt' => $shiftEnd->toIso8601String(),
+                'remainingSeconds' => max(0, (int) now()->diffInSeconds($shiftEnd, false)),
+                'isActive' => $point->status === 'active',
+            ],
+            'rosterToday' => $roster->map(fn (DutyRoster $slot): array => [
+                'rosterId' => $slot->id,
+                'shift' => $slot->shift,
+                'officerName' => $slot->officer?->full_name,
+                'officerRank' => $slot->officer?->rank,
+                'officerServiceNumber' => $slot->officer?->service_number,
+                'status' => $slot->status,
+                'published' => $slot->published,
+            ])->values()->all(),
+            'onDutyNow' => [
+                'count' => $onDuty->count(),
+                'officers' => $canViewOfficers ? $onDuty->map(fn (Officer $officer): array => [
+                    'officerId' => $officer->id,
+                    'fullName' => $officer->full_name,
+                    'rank' => $officer->rank,
+                    'serviceNumber' => $officer->service_number,
+                    'status' => $officer->status,
+                    'lastActiveAt' => $officer->last_active_at?->toIso8601String(),
+                ])->values()->all() : [],
+            ],
+            'activeAlerts' => [
+                'count' => (clone $activeAlertQuery)->count(),
+                'latest' => (clone $activeAlertQuery)->latest('detected_at')->limit(5)->get()
+                    ->map(fn (Alert $alert): array => [
+                        'alertId' => $alert->id,
+                        'alertNumber' => $alert->alert_number,
+                        'title' => $alert->title,
+                        'severity' => $alert->severity ?: (string) config("emf.alert_severity_by_type.{$alert->type}", 'normal'),
+                        'status' => $alert->status,
+                        'detectedAt' => $alert->detected_at->toIso8601String(),
+                    ])->values()->all(),
+            ],
+            'upcomingManifests' => [
+                'count' => (clone $upcomingQuery)->count(),
+                'items' => (clone $upcomingQuery)->orderBy('expected_arrival_at')->limit(5)->get()
+                    ->map(fn (Manifest $manifest): array => [
+                        'manifestId' => $manifest->id,
+                        'manifestNumber' => $manifest->manifest_number,
+                        'mode' => $manifest->mode,
+                        'operator' => $manifest->operator,
+                        'expectedArrivalAt' => $manifest->expected_arrival_at?->toIso8601String(),
+                        'arrivalStatus' => $manifest->arrival_status,
+                    ])->values()->all(),
+            ],
+            'capabilities' => [
+                'canViewSchedule' => $viewer->hasPermission('duty:read'),
+                'canManageRoster' => $viewer->hasPermission('duty:manage'),
+            ],
+            'serverTime' => now()->toIso8601String(),
+        ];
+    }
+
+    /**
      * @param  array<string, mixed>  $filters
      * @return array<string, mixed>
      */
