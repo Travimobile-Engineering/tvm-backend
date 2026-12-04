@@ -371,7 +371,12 @@ class EmfFieldApiTest extends EmfApiTestCase
 
         $this->getJson('/api/v1/manifest-checker/field/reports/'.$reportId)
             ->assertOk()
-            ->assertJsonStructure(['data' => ['evidence', 'timeline', 'whatHappened']]);
+            ->assertJsonStructure(['data' => ['evidence', 'timeline', 'whatHappened']])
+            ->assertJsonPath('data.incidentNumber', $report['incidentNumber'])
+            ->assertJsonPath('data.evidenceCount', 1)
+            ->assertJsonPath('data.evidence.0.type', 'photo')
+            ->assertJsonPath('data.attachments.0.type', 'photo')
+            ->assertJsonStructure(['data' => ['evidence' => [['fileUrl', 'url', 'downloadUrl', 'signedDownloadUrl', 'name']]]]);
 
         $this->postJson('/api/v1/manifest-checker/field/reports/'.$reportId.'/notes', [
             'note' => 'Ops room has taken over the subject.',

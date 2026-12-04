@@ -151,19 +151,14 @@ class EmfFieldAlertService
     {
         $seat = $alert->fieldCheckSeat;
         $passenger = $seat?->passenger;
-        $check = $seat?->fieldCheck;
         $seatSnapshot = $seat?->identity_snapshot;
         $snapshot = (array) ($seatSnapshot ?? []);
-        $checkManifest = data_get($check, 'metadata.manifest');
-        $checkManifest = is_array($checkManifest) ? $checkManifest : null;
-        $manifest = $alert->manifest ?? $check?->manifest;
-        $manifestPayload = $manifest !== null
-            ? $this->manifestContract($manifest)
-            : ($checkManifest !== null ? $this->snapshotManifestContract($checkManifest) : null);
-        $passengerPayload = $seat && $passenger
-            ? $this->passengerContract($seat, $passenger)
-            : ($seat ? $this->snapshotPassengerContract($seat, $snapshot) : null);
+        $checkManifest = $this->checkManifest($alert);
+        $manifest = $alert->manifest ?? $seat?->fieldCheck?->manifest;
+        $manifestPayload = $this->manifestPayload($manifest, $checkManifest);
+        $passengerPayload = $this->passengerPayload($seat, $passenger, $snapshot);
         $slaRemaining = max(0, $alert->sla_seconds - (int) $alert->detected_at->diffInSeconds($alert->acknowledged_at ?? now()));
+        $room = $passengerPayload['room'] ?? $seat?->seat;
 
         $data = [
             'alertId' => $alert->id,
@@ -180,51 +175,145 @@ class EmfFieldAlertService
             'alertPost' => $alert->alert_post,
             'fieldOutcome' => $alert->field_outcome,
             'detectedAt' => $alert->detected_at->toIso8601String(),
+            'raisedAt' => $alert->detected_at->toIso8601String(),
             'acknowledgedAt' => $alert->acknowledged_at?->toIso8601String(),
             'slaRemainingSeconds' => $slaRemaining,
-            'slaLabel' => $alert->status === 'open' ? 'SLA '.sprintf('%02d:%02d', intdiv($slaRemaining, 60), $slaRemaining % 60) : null,
+            'slaLabel' => $this->slaLabel($alert, $slaRemaining),
             'hotel' => $this->hotelContract($manifest, $checkManifest),
             'manifest' => $manifestPayload,
             'passenger' => $passengerPayload,
             'guestName' => $passengerPayload['fullName'] ?? null,
-            'room' => $passengerPayload['room'] ?? $seat?->seat,
+            'room' => $room,
+            'roomNumber' => $room,
             'ninMasked' => $passengerPayload['ninMasked'] ?? null,
-            'subject' => $passengerPayload !== null ? [
-                'name' => $passengerPayload['fullName'] ?? null,
-                'fullName' => $passengerPayload['fullName'] ?? null,
-                'room' => $passengerPayload['room'] ?? null,
-                'ninMasked' => $passengerPayload['ninMasked'] ?? null,
-                'photoUrl' => $passengerPayload['photoUrl'] ?? null,
-            ] : null,
-            'responder' => $alert->assignee ? [
-                'officerId' => $alert->assignee->id,
-                'fullName' => $alert->assignee->full_name,
-            ] : null,
+            'subject' => $this->subjectContract($passengerPayload),
+            'responder' => $this->responderContract($alert),
             'resolution' => $alert->resolution,
         ];
 
         if ($detail) {
-            $data['timeline'] = $alert->actions->sortBy('created_at')->map(fn (AlertAction $action): array => [
-                'type' => $action->action,
-                'label' => Str::headline($action->action),
-                'action' => $action->action,
-                'description' => $action->note,
-                'note' => $action->note,
-                'reason' => $action->reason,
-                'actor' => $action->actor->full_name ?? 'System',
-                'at' => $action->created_at->toIso8601String(),
-            ])->values()->all();
-            $data['actions'] = $alert->status === 'open'
-                ? ['acknowledge', 'clear', 'open_manifest']
-                : ($alert->status === 'acknowledged' ? ['clear', 'open_manifest'] : ['open_manifest']);
-            $data['incident'] = $alert->incident ? [
-                'incidentId' => $alert->incident->id,
-                'incidentNumber' => $alert->incident->incident_number,
-                'status' => $alert->incident->status,
-            ] : null;
+            $this->attachDetail($alert, $data);
         }
 
         return $data;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function checkManifest(Alert $alert): ?array
+    {
+        $manifest = data_get($alert->fieldCheckSeat?->fieldCheck, 'metadata.manifest');
+
+        return is_array($manifest) ? $manifest : null;
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $checkManifest
+     * @return array<string, mixed>|null
+     */
+    private function manifestPayload(EmfManifest|RoadManifest|null $manifest, ?array $checkManifest): ?array
+    {
+        if ($manifest !== null) {
+            return $this->manifestContract($manifest);
+        }
+
+        if ($checkManifest !== null) {
+            return $this->snapshotManifestContract($checkManifest);
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $snapshot
+     * @return array<string, mixed>|null
+     */
+    private function passengerPayload(?FieldCheckSeat $seat, ManifestPassenger|TripBookingPassenger|null $passenger, array $snapshot): ?array
+    {
+        if ($seat === null) {
+            return null;
+        }
+
+        if ($passenger !== null) {
+            return $this->passengerContract($seat, $passenger);
+        }
+
+        return $this->snapshotPassengerContract($seat, $snapshot);
+    }
+
+    private function slaLabel(Alert $alert, int $slaRemaining): ?string
+    {
+        if ($alert->status !== 'open') {
+            return null;
+        }
+
+        return 'SLA '.sprintf('%02d:%02d', intdiv($slaRemaining, 60), $slaRemaining % 60);
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $passenger
+     * @return array<string, mixed>|null
+     */
+    private function subjectContract(?array $passenger): ?array
+    {
+        if ($passenger === null) {
+            return null;
+        }
+
+        return [
+            'name' => $passenger['fullName'] ?? null,
+            'fullName' => $passenger['fullName'] ?? null,
+            'room' => $passenger['room'] ?? null,
+            'ninMasked' => $passenger['ninMasked'] ?? null,
+            'photoUrl' => $passenger['photoUrl'] ?? null,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function responderContract(Alert $alert): ?array
+    {
+        if ($alert->assignee === null) {
+            return null;
+        }
+
+        return [
+            'officerId' => $alert->assignee->id,
+            'fullName' => $alert->assignee->full_name,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private function attachDetail(Alert $alert, array &$data): void
+    {
+        $data['timeline'] = $alert->actions->sortBy('created_at')->map(fn (AlertAction $action): array => [
+            'type' => $action->action,
+            'label' => Str::headline($action->action),
+            'action' => $action->action,
+            'description' => $action->note,
+            'note' => $action->note,
+            'reason' => $action->reason,
+            'actor' => $action->actor->full_name ?? 'System',
+            'at' => $action->created_at->toIso8601String(),
+        ])->values()->all();
+        $data['actions'] = match ($alert->status) {
+            'open' => ['acknowledge', 'clear', 'open_manifest'],
+            'acknowledged' => ['clear', 'open_manifest'],
+            default => ['open_manifest'],
+        };
+        $data['incident'] = null;
+
+        if ($alert->incident !== null) {
+            $data['incident'] = [
+                'incidentId' => $alert->incident->id,
+                'incidentNumber' => $alert->incident->incident_number,
+                'status' => $alert->incident->status,
+            ];
+        }
     }
 
     /**
