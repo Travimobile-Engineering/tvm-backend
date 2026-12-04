@@ -46,14 +46,14 @@ class EmfAccessSeeder extends Seeder
 
         foreach ($points as [$id, $name, $type, $state, $lga, $lat, $lng, $officers, $grants]) {
             DutyPoint::query()->updateOrCreate(['id' => $id], [
-                'reference' => $details[$id]['reference'] ?? null,
+                'reference' => $details[$id]['reference'],
                 'name' => $name,
                 'type' => $type,
                 'state_code' => $state,
                 'lga_id' => $lga,
-                'division' => $details[$id]['division'] ?? null,
-                'location_detail' => $details[$id]['location_detail'] ?? null,
-                'landmark' => $details[$id]['landmark'] ?? null,
+                'division' => $details[$id]['division'],
+                'location_detail' => $details[$id]['location_detail'],
+                'landmark' => $details[$id]['landmark'],
                 'address' => $name.', Nigeria',
                 'latitude' => $lat,
                 'longitude' => $lng,
