@@ -90,6 +90,58 @@ class EmfFieldHotelManifestClient
         return $this->payload($response, ['manifestId' => $manifestId]);
     }
 
+    /**
+     * Hotels registered with the hotel service, scoped to the officer's state.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function hotels(Officer $officer, string $search = ''): array
+    {
+        $baseUrl = $this->baseUrl();
+
+        if ($baseUrl === null) {
+            $this->log('warning', 'Hotel list skipped: HOTEL_MANAGEMENT_URL is not configured', [
+                'state' => $officer->state_code,
+            ]);
+
+            return [];
+        }
+
+        $stateName = State::query()->where('code', $officer->state_code)->value('name');
+
+        $response = $this->request($baseUrl, '/hotel/internal/hotels', [
+            'state' => $stateName,
+            'search' => $search !== '' ? $search : null,
+        ]);
+
+        if ($response === null) {
+            return [];
+        }
+
+        if ($response->failed()) {
+            $this->log('warning', 'Hotel list lookup failed', [
+                'state' => $stateName,
+                'status' => $response->status(),
+                'message' => $response->json('message'),
+            ]);
+
+            return [];
+        }
+
+        $payload = $response->json('data');
+
+        if (! is_array($payload) || ! is_array($payload['data'] ?? null)) {
+            $this->log('warning', 'Hotel list lookup returned an unexpected payload', [
+                'state' => $stateName,
+                'status' => $response->status(),
+            ]);
+
+            return [];
+        }
+
+        return array_values(array_filter($payload['data'], static fn (mixed $hotel): bool => is_array($hotel)));
+    }
+
     private function baseUrl(): ?string
     {
         $baseUrl = config('services.hotel_management.url');

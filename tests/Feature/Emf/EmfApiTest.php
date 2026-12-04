@@ -94,7 +94,7 @@ class EmfApiTest extends EmfApiTestCase
                         'submittedAt' => '2026-12-04T00:20:00+01:00',
                     ],
                     'guests' => [
-                        ['id' => 1, 'fullName' => 'Ada Obi', 'room' => '101', 'verificationState' => 'verified', 'ninMasked' => '••••••••1111'],
+                        ['id' => 1, 'fullName' => 'Ada Obi', 'room' => '101', 'verificationState' => 'verified', 'ninMasked' => '••••••••1111', 'sex' => 'F', 'checkInDate' => '2026-11-17', 'checkInTime' => '14:14:00'],
                         ['id' => 2, 'fullName' => 'Bala Musa', 'room' => '102', 'verificationState' => 'unverified'],
                     ],
                 ],
@@ -110,6 +110,10 @@ class EmfApiTest extends EmfApiTestCase
             ->assertJsonPath('data.passengerCount', 2)
             ->assertJsonPath('data.passengers.0.fullName', 'Ada Obi')
             ->assertJsonPath('data.passengers.0.seat', '101')
+            ->assertJsonPath('data.passengers.0.sex', 'F')
+            ->assertJsonPath('data.passengers.0.checkInDate', '2026-11-17')
+            ->assertJsonPath('data.passengers.0.checkInTime', '14:14:00')
+            ->assertJsonPath('data.passengers.0.checkInAt', '2026-11-17T14:14:00')
             ->assertJsonStructure(['data' => ['journey', 'passengers', 'checks', 'alerts']]);
 
         $this->getJson('/api/v1/manifest-checker/manifests/htl_154/passengers')

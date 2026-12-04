@@ -266,15 +266,52 @@ class EmfManifestService
      */
     private function hotelPassenger(array $guest): array
     {
+        $checkInDate = $guest['checkInDate'] ?? $this->datePart($guest['checkInAt'] ?? null);
+        $checkInTime = $guest['checkInTime'] ?? $this->timePart($guest['checkInAt'] ?? null);
+        $checkInAt = $guest['checkInAt'] ?? null;
+
+        // The hotel service stores the stay date separately from the front-desk
+        // check-in time, so combine them into a full timestamp when possible.
+        if ($checkInDate !== null && $checkInTime !== null && ($checkInAt === null || ! str_contains($checkInAt, 'T'))) {
+            $checkInAt = $checkInDate.'T'.(strlen($checkInTime) === 5 ? $checkInTime.':00' : $checkInTime);
+        }
+
         return [
             'passengerId' => 'pax_htl_'.($guest['id'] ?? ''),
             'fullName' => $guest['fullName'] ?? null,
             'nin' => $guest['ninMasked'] ?? null,
+            'sex' => $guest['sex'] ?? null,
+            'age' => $guest['age'] ?? null,
             'seat' => $guest['room'] ?? $guest['roomNumber'] ?? null,
+            'room' => $guest['room'] ?? $guest['roomNumber'] ?? null,
+            'checkInAt' => $checkInAt,
+            'checkInDate' => $checkInDate,
+            'checkInTime' => $checkInTime,
+            'checkOutAt' => $guest['checkOutAt'] ?? null,
             'verdict' => $guest['verificationState'] ?? 'unverified',
             'identityConfidence' => null,
             'checkedAt' => null,
         ];
+    }
+
+    private function datePart(?string $value): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        return substr($value, 0, 10);
+    }
+
+    private function timePart(?string $value): ?string
+    {
+        if ($value === null || ! str_contains($value, 'T')) {
+            return null;
+        }
+
+        $time = substr($value, strpos($value, 'T') + 1);
+
+        return substr($time, 0, 8);
     }
 
     /**

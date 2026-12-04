@@ -572,6 +572,8 @@ class EmfFieldWorkflowTest extends EmfApiTestCase
 
     public function test_report_meta_exposes_all_road_categories_and_hotel_workflows(): void
     {
+        Http::fake();
+
         $meta = $this->getJson('/api/v1/manifest-checker/field/reports/meta')
             ->assertOk()
             ->json('data');
@@ -651,6 +653,8 @@ class EmfFieldWorkflowTest extends EmfApiTestCase
 
     public function test_hotels_assigned_to_a_duty_point_are_listed_before_any_manifest_exists(): void
     {
+        Http::fake();
+
         DutyPointFacility::query()->create([
             'id' => 'fac_eko',
             'duty_point_id' => 'dp_test',
@@ -682,6 +686,45 @@ class EmfFieldWorkflowTest extends EmfApiTestCase
             ->assertJsonPath('data.hotel.name', 'Eko Hotel')
             ->assertJsonPath('data.hotel.address', 'Adetokunbo Ademola Street, Victoria Island')
             ->assertJsonPath('data.recentManifests', []);
+    }
+
+    public function test_field_hotels_include_hotels_registered_with_the_hotel_service(): void
+    {
+        config()->set('services.hotel_management.url', 'http://hotel-management.test/api');
+
+        Http::fake([
+            'hotel-management.test/api/hotel/internal/hotels*' => Http::response([
+                'status' => true,
+                'data' => [
+                    'data' => [[
+                        'id' => 154,
+                        'name' => 'Unic Suites & Hotel',
+                        'address' => 'Plot 10 Orji Layout Owerri',
+                        'category' => '3-star hotel',
+                        'manifestCount' => 4,
+                        'lastManifestAt' => '2026-12-04T00:20:00+01:00',
+                    ]],
+                    'count' => 1,
+                ],
+            ]),
+        ]);
+
+        $hotels = $this->getJson('/api/v1/manifest-checker/field/hotels')
+            ->assertOk()
+            ->json('data');
+
+        $this->assertSame(1, $hotels['count']);
+
+        $hotel = $hotels['data'][0];
+        $this->assertSame('Unic Suites & Hotel', $hotel['name']);
+        $this->assertSame('Plot 10 Orji Layout Owerri', $hotel['address']);
+        $this->assertSame('3-star hotel', $hotel['category']);
+        $this->assertSame(4, $hotel['manifestCount']);
+
+        $this->getJson('/api/v1/manifest-checker/field/hotels/'.$hotel['hotelId'])
+            ->assertOk()
+            ->assertJsonPath('data.hotel.name', 'Unic Suites & Hotel')
+            ->assertJsonPath('data.hotel.address', 'Plot 10 Orji Layout Owerri');
     }
 
     private function totpCode(string $secret): string
