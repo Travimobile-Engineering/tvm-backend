@@ -771,6 +771,7 @@ class EmfFieldReportService
         $data = [
             'reportId' => $incident->id,
             'reportNumber' => $incident->incident_number,
+            'incidentNumber' => $incident->incident_number,
             'title' => $incident->title,
             'category' => $incident->category,
             'type' => $incident->type,
@@ -982,7 +983,7 @@ class EmfFieldReportService
     {
         $data['whatHappened'] = $incident->summary;
         $data['evidence'] = $incident->attachments->map(function (IncidentAttachment $attachment): array {
-            $url = URL::temporarySignedRoute('emf.field.media.attachment', now()->addMinutes(15), ['attachment' => $attachment->id]);
+            $url = URL::temporarySignedRoute('emf.field.media.attachment', now()->addMinutes(30), ['attachment' => $attachment->id]);
 
             return [
                 'attachmentId' => $attachment->id,
@@ -990,6 +991,8 @@ class EmfFieldReportService
                 'name' => Str::headline($attachment->attachment_type).' '.$attachment->id,
                 'fileName' => $attachment->id,
                 'fileUrl' => $url,
+                'url' => $url,
+                'downloadUrl' => $url,
                 'signedDownloadUrl' => $url,
                 'fileSize' => $attachment->file_size,
                 'durationSeconds' => $attachment->duration_seconds,

@@ -407,7 +407,7 @@ class EmfFieldWorkflowTest extends EmfApiTestCase
                     ],
                     'guests' => [
                         ['id' => 333, 'fullName' => 'Ezege Obi', 'room' => 'Moonshine', 'checkInAt' => '2026-11-21', 'checkOutAt' => '2026-11-25', 'checkInTime' => '14:14', 'sex' => 'F', 'ninMasked' => '••••••••1234', 'phoneMasked' => '•••••••7890'],
-                        ['id' => 334, 'fullName' => 'Goodness Obi', 'room' => 'One bedroom', 'checkInAt' => '2026-11-22', 'checkOutAt' => '2026-11-25'],
+                        ['id' => 334, 'fullName' => 'Goodness Obi', 'room' => 'One bedroom', 'checkInAt' => '2026-11-22', 'checkOutAt' => '2026-11-25', 'sex' => 'F', 'ninMasked' => '••••••••5566', 'phoneMasked' => '•••••••4321'],
                         ['id' => 335, 'fullName' => 'Olalekan Anjolaiya', 'room' => 'Ascension', 'checkInAt' => '2026-11-23', 'checkOutAt' => '2026-11-25'],
                     ],
                 ],
@@ -450,7 +450,7 @@ class EmfFieldWorkflowTest extends EmfApiTestCase
                     ],
                     'guests' => [
                         ['id' => 333, 'fullName' => 'Ezege Obi', 'room' => 'Moonshine', 'checkInAt' => '2026-11-21', 'checkOutAt' => '2026-11-25', 'checkInTime' => '14:14', 'sex' => 'F', 'ninMasked' => '••••••••1234', 'phoneMasked' => '•••••••7890'],
-                        ['id' => 334, 'fullName' => 'Goodness Obi', 'room' => 'One bedroom', 'checkInAt' => '2026-11-22', 'checkOutAt' => '2026-11-25'],
+                        ['id' => 334, 'fullName' => 'Goodness Obi', 'room' => 'One bedroom', 'checkInAt' => '2026-11-22', 'checkOutAt' => '2026-11-25', 'sex' => 'F', 'ninMasked' => '••••••••5566', 'phoneMasked' => '•••••••4321'],
                         ['id' => 335, 'fullName' => 'Olalekan Anjolaiya', 'room' => 'Ascension', 'checkInAt' => '2026-11-23', 'checkOutAt' => '2026-11-25'],
                     ],
                 ],
@@ -482,11 +482,25 @@ class EmfFieldWorkflowTest extends EmfApiTestCase
             ->assertOk()
             ->assertJsonPath('data.seat.status', 'present');
 
-        $this->postJson('/api/v1/manifest-checker/field/checks/'.$checkId.'/seats/pax_htl_334/flag', [
+        $flag = $this->postJson('/api/v1/manifest-checker/field/checks/'.$checkId.'/seats/pax_htl_334/flag', [
             'reason' => 'name_mismatch',
             'note' => 'Name does not match the booking.',
         ])->assertOk()
-            ->assertJsonPath('data.seat.status', 'mismatch');
+            ->assertJsonPath('data.seat.status', 'mismatch')
+            ->json('data');
+
+        $this->getJson('/api/v1/manifest-checker/field/alerts/'.$flag['alertId'])
+            ->assertOk()
+            ->assertJsonPath('data.hotel.name', 'Halijomak Apartments')
+            ->assertJsonPath('data.passenger.fullName', 'Goodness Obi')
+            ->assertJsonPath('data.passenger.room', 'One bedroom')
+            ->assertJsonPath('data.passenger.ninMasked', '••••••••5566')
+            ->assertJsonPath('data.room', 'One bedroom')
+            ->assertJsonPath('data.roomNumber', 'One bedroom')
+            ->assertJsonPath('data.ninMasked', '••••••••5566')
+            ->assertJsonPath('data.subject.fullName', 'Goodness Obi')
+            ->assertJsonPath('data.subject.room', 'One bedroom')
+            ->assertJsonStructure(['data' => ['detectedAt', 'raisedAt', 'hotel', 'passenger', 'subject']]);
 
         $this->postJson('/api/v1/manifest-checker/field/checks/'.$checkId.'/seats/pax_htl_335/escalate', [
             'category' => 'suspected_impersonation',
