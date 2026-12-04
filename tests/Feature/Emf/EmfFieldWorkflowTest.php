@@ -406,7 +406,7 @@ class EmfFieldWorkflowTest extends EmfApiTestCase
                         'totalGuests' => 3,
                     ],
                     'guests' => [
-                        ['id' => 333, 'fullName' => 'Ezege Obi', 'room' => 'Moonshine', 'checkInAt' => '2026-11-21', 'checkOutAt' => '2026-11-25'],
+                        ['id' => 333, 'fullName' => 'Ezege Obi', 'room' => 'Moonshine', 'checkInAt' => '2026-11-21', 'checkOutAt' => '2026-11-25', 'checkInTime' => '14:14', 'sex' => 'F', 'ninMasked' => '••••••••1234', 'phoneMasked' => '•••••••7890'],
                         ['id' => 334, 'fullName' => 'Goodness Obi', 'room' => 'One bedroom', 'checkInAt' => '2026-11-22', 'checkOutAt' => '2026-11-25'],
                         ['id' => 335, 'fullName' => 'Olalekan Anjolaiya', 'room' => 'Ascension', 'checkInAt' => '2026-11-23', 'checkOutAt' => '2026-11-25'],
                     ],
@@ -449,7 +449,7 @@ class EmfFieldWorkflowTest extends EmfApiTestCase
                         'totalGuests' => 3,
                     ],
                     'guests' => [
-                        ['id' => 333, 'fullName' => 'Ezege Obi', 'room' => 'Moonshine', 'checkInAt' => '2026-11-21', 'checkOutAt' => '2026-11-25'],
+                        ['id' => 333, 'fullName' => 'Ezege Obi', 'room' => 'Moonshine', 'checkInAt' => '2026-11-21', 'checkOutAt' => '2026-11-25', 'checkInTime' => '14:14', 'sex' => 'F', 'ninMasked' => '••••••••1234', 'phoneMasked' => '•••••••7890'],
                         ['id' => 334, 'fullName' => 'Goodness Obi', 'room' => 'One bedroom', 'checkInAt' => '2026-11-22', 'checkOutAt' => '2026-11-25'],
                         ['id' => 335, 'fullName' => 'Olalekan Anjolaiya', 'room' => 'Ascension', 'checkInAt' => '2026-11-23', 'checkOutAt' => '2026-11-25'],
                     ],
@@ -472,7 +472,11 @@ class EmfFieldWorkflowTest extends EmfApiTestCase
 
         $this->getJson('/api/v1/manifest-checker/field/manifests/htl_146/guests?tab=all')
             ->assertOk()
-            ->assertJsonPath('data.latestCheck.checkId', $checkId);
+            ->assertJsonPath('data.latestCheck.checkId', $checkId)
+            ->assertJsonPath('data.passengers.0.checkInTime', '14:14')
+            ->assertJsonPath('data.passengers.0.checkInAt', '2026-11-21T14:14:00')
+            ->assertJsonPath('data.passengers.0.identity.matches.phone', true)
+            ->assertJsonPath('data.passengers.0.identity.record.phoneMasked', '•••••••7890');
 
         $this->postJson('/api/v1/manifest-checker/field/checks/'.$checkId.'/seats/pax_htl_333/confirm')
             ->assertOk()
@@ -569,6 +573,15 @@ class EmfFieldWorkflowTest extends EmfApiTestCase
         $this->assertContains('refusal', $escalationKeys);
         $this->assertContains('kidnapping', $escalationKeys);
         $this->assertContains('contraband', $escalationKeys);
+
+        $flagKeys = array_column($meta['flagReasons'], 'key');
+        $this->assertContains('name_mismatch', $flagKeys);
+        $this->assertContains('photo_mismatch', $flagKeys);
+
+        $actionKeys = array_column($meta['escalationActions'], 'key');
+        $this->assertContains('held_at_front_desk', $actionKeys);
+        $this->assertContains('guest_isolated', $actionKeys);
+        $this->assertContains('guest_left_hotel', $actionKeys);
 
         $hotel = $this->makeManifest('mf_hotel_001', 'MNF-300326-002', [
             ['name' => 'Chiamaka Okafor', 'seat' => '214'],
