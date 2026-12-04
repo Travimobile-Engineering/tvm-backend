@@ -14,7 +14,15 @@ use Illuminate\Support\Str;
 
 class EmfFieldHotelService
 {
-    public function __construct(private readonly EmfFieldPresenter $presenter) {}
+    /**
+     * @var array<string, list<array<string, mixed>>>
+     */
+    private array $remoteHotelCache = [];
+
+    public function __construct(
+        private readonly EmfFieldPresenter $presenter,
+        private readonly EmfFieldHotelManifestClient $hotelManifests,
+    ) {}
 
     public static function hotelId(string $name): string
     {
@@ -37,9 +45,14 @@ class EmfFieldHotelService
 
         $operators = (clone $query)->distinct()->pluck('operator')->all();
 
-        $items = collect($operators)
-            ->map(fn (string $name): array => $this->hotelSummary($officer, $name))
-            ->keyBy('hotelId');
+        // Hospitality manifests are owned by the hotel service, so its hotel
+        // registry is listed alongside anything recorded in the EMF tables.
+        $items = collect($this->remoteHotels($officer, $search))
+            ->mapWithKeys(function (array $hotel): array {
+                $name = trim((string) ($hotel['name'] ?? ''));
+
+                return $name === '' ? [] : [self::hotelId($name) => $this->remoteSummary($hotel)];
+            });
 
         // Hotels assigned to the officer's duty point are listed even before any
         // manifest has been submitted for them.
@@ -51,6 +64,13 @@ class EmfFieldHotelService
             }
 
             $items->put($hotelId, $this->facilitySummary($facility));
+        }
+
+        foreach ($operators as $name) {
+            $summary = $this->hotelSummary($officer, (string) $name);
+            $existing = $items->get($summary['hotelId']);
+
+            $items->put($summary['hotelId'], is_array($existing) ? $this->mergeHotelSummary($summary, $existing) : $summary);
         }
 
         $items = $items->sortBy(static fn (array $hotel): string => Str::lower((string) $hotel['name']))->values()->all();
@@ -68,9 +88,11 @@ class EmfFieldHotelService
     {
         $name = $this->operatorForId($officer, $hotelId);
         $recent = $this->baseQuery($officer)->where('operator', $name)->latest('created_at')->limit(10)->get();
+        $summary = $this->hotelSummary($officer, $name);
+        $remote = $this->remoteHotelById($officer, $hotelId);
 
         return [
-            'hotel' => $this->hotelSummary($officer, $name),
+            'hotel' => $remote === null ? $summary : $this->mergeHotelSummary($summary, $this->remoteSummary($remote)),
             'recentManifests' => $recent->map(fn (Manifest $manifest): array => $this->manifestSummary($manifest))->values()->all(),
             'stats' => [
                 'manifestsLast7Days' => $this->baseQuery($officer)->where('operator', $name)->where('created_at', '>=', now()->subDays(7))->count(),
@@ -477,7 +499,75 @@ class EmfFieldHotelService
             }
         }
 
+        $remote = $this->remoteHotelById($officer, $hotelId);
+
+        if ($remote !== null) {
+            return (string) $remote['name'];
+        }
+
         throw NpisApiException::make(404, 'NOT_FOUND', 'Hotel not found in your duty area.');
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function remoteHotels(Officer $officer, string $search = ''): array
+    {
+        $key = (string) $officer->state_code.'|'.$search;
+
+        return $this->remoteHotelCache[$key] ??= $this->hotelManifests->hotels($officer, $search);
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function remoteHotelById(Officer $officer, string $hotelId): ?array
+    {
+        foreach ($this->remoteHotels($officer) as $hotel) {
+            $name = trim((string) ($hotel['name'] ?? ''));
+
+            if ($name !== '' && self::hotelId($name) === $hotelId) {
+                return $hotel;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $hotel
+     * @return array<string, mixed>
+     */
+    private function remoteSummary(array $hotel): array
+    {
+        return [
+            'hotelId' => self::hotelId((string) $hotel['name']),
+            'name' => (string) $hotel['name'],
+            'address' => $hotel['address'] ?? null,
+            'category' => $hotel['category'] ?? null,
+            'manifestCount' => (int) ($hotel['manifestCount'] ?? 0),
+            'activeManifests' => 0,
+            'needAction' => 0,
+            'lastManifestAt' => $hotel['lastManifestAt'] ?? null,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $local
+     * @param  array<string, mixed>  $remote
+     * @return array<string, mixed>
+     */
+    private function mergeHotelSummary(array $local, array $remote): array
+    {
+        $local['address'] ??= $remote['address'] ?? null;
+        $local['category'] ??= $remote['category'] ?? null;
+
+        if ((int) ($remote['manifestCount'] ?? 0) > (int) $local['manifestCount']) {
+            $local['manifestCount'] = (int) $remote['manifestCount'];
+            $local['lastManifestAt'] = $remote['lastManifestAt'] ?? $local['lastManifestAt'];
+        }
+
+        return $local;
     }
 
     /**
