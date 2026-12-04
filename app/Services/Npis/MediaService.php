@@ -6,7 +6,6 @@ use App\Contracts\NpisCloudStorage;
 use App\Exceptions\NpisApiException;
 use App\Models\Npis\Badge;
 use App\Models\Npis\Registration;
-use Illuminate\Support\Facades\URL;
 
 class MediaService
 {
@@ -114,6 +113,6 @@ class MediaService
             return null;
         }
 
-        return URL::signedRoute('npis.media.photo', ['registration' => $registration->id]);
+        return route('npis.media.photo', ['registration' => $registration->id]);
     }
 }

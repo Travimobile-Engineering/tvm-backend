@@ -16,10 +16,6 @@ class MediaController extends NpisApiController
 
     public function photo(Request $request, string $registration): Response
     {
-        if (! $request->hasValidSignature()) {
-            throw NpisApiException::make(403, 'FORBIDDEN', 'This photo link is not valid.');
-        }
-
         $registration = Registration::query()->with('badge')->find($registration);
         $url = $registration?->badge?->photo_url;
 
