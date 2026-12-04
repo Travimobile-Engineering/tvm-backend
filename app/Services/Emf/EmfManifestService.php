@@ -202,6 +202,82 @@ class EmfManifestService
     }
 
     /**
+     * Console detail payload for a manifest owned by the hotel-management service.
+     *
+     * @param  array{manifest: array<string, mixed>, guests: list<array<string, mixed>>}  $payload
+     * @return array<string, mixed>
+     */
+    public function hotelDetail(array $payload): array
+    {
+        $manifest = $payload['manifest'];
+        $hotelName = (string) ($manifest['hotelName'] ?? '');
+        $address = $manifest['hotelAddress'] ?? null;
+        $guestCount = (int) ($manifest['totalGuests'] ?? 0) ?: count($payload['guests']);
+        $submittedAt = $manifest['submittedAt'] ?? null;
+
+        return [
+            'manifestId' => 'htl_'.($manifest['id'] ?? ''),
+            'manifestNumber' => $manifest['manifestNumber'] ?? null,
+            'mode' => 'hospitality',
+            'operator' => $hotelName,
+            'vehicleRegistration' => null,
+            'driverName' => null,
+            'route' => ['origin' => $address, 'destination' => null],
+            'seats' => $guestCount,
+            'passengerCount' => $guestCount,
+            'checkedCount' => 0,
+            'verdict' => 'unverified',
+            'checkedBy' => null,
+            'checkedAt' => null,
+            'dutyPoint' => null,
+            'departedAt' => null,
+            'expectedArrivalAt' => null,
+            'journey' => [
+                ['key' => 'submitted', 'label' => 'Submitted by hotel', 'place' => $hotelName, 'time' => $submittedAt, 'status' => 'done'],
+                ['key' => 'checkpoint', 'label' => 'Checkpoint check', 'place' => $address, 'time' => null, 'status' => 'pending'],
+            ],
+            'passengers' => array_map(fn (array $guest): array => $this->hotelPassenger($guest), array_slice($payload['guests'], 0, 10)),
+            'checks' => [],
+            'notes' => null,
+            'alerts' => [],
+            'activeAlertId' => null,
+            'actions' => [],
+        ];
+    }
+
+    /**
+     * @param  array{manifest: array<string, mixed>, guests: list<array<string, mixed>>}  $payload
+     * @return array{data: list<array<string, mixed>>, pagination: array<string, int>}
+     */
+    public function hotelPassengers(array $payload, int $page, int $pageSize): array
+    {
+        $total = count($payload['guests']);
+        $items = array_map(
+            fn (array $guest): array => $this->hotelPassenger($guest),
+            array_slice($payload['guests'], ($page - 1) * $pageSize, $pageSize),
+        );
+
+        return ['data' => $items, 'pagination' => $this->pagination($page, $pageSize, $total)];
+    }
+
+    /**
+     * @param  array<string, mixed>  $guest
+     * @return array<string, mixed>
+     */
+    private function hotelPassenger(array $guest): array
+    {
+        return [
+            'passengerId' => 'pax_htl_'.($guest['id'] ?? ''),
+            'fullName' => $guest['fullName'] ?? null,
+            'nin' => $guest['ninMasked'] ?? null,
+            'seat' => $guest['room'] ?? $guest['roomNumber'] ?? null,
+            'verdict' => $guest['verificationState'] ?? 'unverified',
+            'identityConfidence' => null,
+            'checkedAt' => null,
+        ];
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function contract(Manifest $manifest, bool $detail = false): array
