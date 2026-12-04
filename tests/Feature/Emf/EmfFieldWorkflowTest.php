@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Emf;
 
+use App\Models\Emf\DutyPointFacility;
 use App\Models\Emf\Manifest;
 use App\Models\Emf\ManifestPassenger;
 use App\Services\Emf\TotpService;
@@ -646,6 +647,41 @@ class EmfFieldWorkflowTest extends EmfApiTestCase
             ->assertOk()
             ->assertJsonPath('data.found', false)
             ->assertJsonPath('data.message', 'No NTEM guest manifest matches this ID tonight. Check the ID with the front desk, or report the hotel if it has guests but no manifest.');
+    }
+
+    public function test_hotels_assigned_to_a_duty_point_are_listed_before_any_manifest_exists(): void
+    {
+        DutyPointFacility::query()->create([
+            'id' => 'fac_eko',
+            'duty_point_id' => 'dp_test',
+            'name' => 'Eko Hotel',
+            'address' => 'Adetokunbo Ademola Street, Victoria Island',
+            'status' => 'active',
+            'metadata' => ['verified' => true],
+        ]);
+
+        DutyPointFacility::query()->create([
+            'id' => 'fac_closed',
+            'duty_point_id' => 'dp_test',
+            'name' => 'Closed Hotel',
+            'address' => 'Ikoyi',
+            'status' => 'inactive',
+        ]);
+
+        $hotels = $this->getJson('/api/v1/manifest-checker/field/hotels')
+            ->assertOk()
+            ->json('data');
+
+        $this->assertSame(1, $hotels['count']);
+        $this->assertSame('Eko Hotel', $hotels['data'][0]['name']);
+        $this->assertSame('Adetokunbo Ademola Street, Victoria Island', $hotels['data'][0]['address']);
+        $this->assertSame(0, $hotels['data'][0]['manifestCount']);
+
+        $this->getJson('/api/v1/manifest-checker/field/hotels/'.$hotels['data'][0]['hotelId'])
+            ->assertOk()
+            ->assertJsonPath('data.hotel.name', 'Eko Hotel')
+            ->assertJsonPath('data.hotel.address', 'Adetokunbo Ademola Street, Victoria Island')
+            ->assertJsonPath('data.recentManifests', []);
     }
 
     private function totpCode(string $secret): string
