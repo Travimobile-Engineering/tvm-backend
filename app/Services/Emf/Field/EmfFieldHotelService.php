@@ -3,6 +3,7 @@
 namespace App\Services\Emf\Field;
 
 use App\Exceptions\NpisApiException;
+use App\Models\Emf\DutyPointFacility;
 use App\Models\Emf\Manifest;
 use App\Models\Emf\ManifestPassenger;
 use App\Models\Emf\Officer;
@@ -26,15 +27,33 @@ class EmfFieldHotelService
      */
     public function hotels(Officer $officer, array $filters = []): array
     {
+        $search = trim((string) ($filters['search'] ?? ''));
         $query = $this->baseQuery($officer)
-            ->when($filters['search'] ?? null, function (Builder $builder, string $search): void {
+            ->when($search !== '', function (Builder $builder) use ($search): void {
                 $like = '%'.$search.'%';
                 $builder->where(fn (Builder $inner) => $inner->where('operator', 'like', $like)
                     ->orWhere('route_origin', 'like', $like));
             });
 
-        $operators = (clone $query)->distinct()->orderBy('operator')->pluck('operator')->all();
-        $items = collect($operators)->map(fn (string $name): array => $this->hotelSummary($officer, $name))->values()->all();
+        $operators = (clone $query)->distinct()->pluck('operator')->all();
+
+        $items = collect($operators)
+            ->map(fn (string $name): array => $this->hotelSummary($officer, $name))
+            ->keyBy('hotelId');
+
+        // Hotels assigned to the officer's duty point are listed even before any
+        // manifest has been submitted for them.
+        foreach ($this->assignedFacilities($officer, $search) as $facility) {
+            $hotelId = self::hotelId($facility->name);
+
+            if ($items->has($hotelId)) {
+                continue;
+            }
+
+            $items->put($hotelId, $this->facilitySummary($facility));
+        }
+
+        $items = $items->sortBy(static fn (array $hotel): string => Str::lower((string) $hotel['name']))->values()->all();
 
         return [
             'data' => $items,
@@ -205,12 +224,17 @@ class EmfFieldHotelService
         $manifests = $this->baseQuery($officer)->where('operator', $name)->get();
         $latest = $manifests->sortByDesc('created_at')->first();
         $needAction = $manifests->sum(fn (Manifest $manifest): int => $this->needActionCount($manifest));
+        $facility = $this->facilityForName($officer, $name);
+        $facilityMetadata = $facility?->metadata;
+        $metadata = (array) ($facilityMetadata ?? []);
+        $latestAddress = $latest?->route_origin;
+        $latestCategory = $latest?->property_type;
 
         return [
             'hotelId' => self::hotelId($name),
             'name' => $name,
-            'address' => $latest?->route_origin,
-            'category' => $latest?->property_type,
+            'address' => $latestAddress ?? $facility?->address,
+            'category' => $latestCategory ?? ($metadata['category'] ?? null),
             'manifestCount' => $manifests->count(),
             'activeManifests' => $manifests->whereNull('checked_at')->count(),
             'needAction' => $needAction,
@@ -447,7 +471,62 @@ class EmfFieldHotelService
             }
         }
 
+        foreach ($this->assignedFacilities($officer) as $facility) {
+            if (self::hotelId($facility->name) === $hotelId) {
+                return $facility->name;
+            }
+        }
+
         throw NpisApiException::make(404, 'NOT_FOUND', 'Hotel not found in your duty area.');
+    }
+
+    /**
+     * Hotels registered against the officer's duty point.
+     *
+     * @return Collection<int, DutyPointFacility>
+     */
+    private function assignedFacilities(Officer $officer, string $search = ''): Collection
+    {
+        if ($officer->duty_point_id === null) {
+            return collect();
+        }
+
+        return DutyPointFacility::query()
+            ->where('duty_point_id', $officer->duty_point_id)
+            ->where('status', 'active')
+            ->when($search !== '', function (Builder $builder) use ($search): void {
+                $like = '%'.$search.'%';
+                $builder->where(fn (Builder $inner) => $inner->where('name', 'like', $like)
+                    ->orWhere('address', 'like', $like));
+            })
+            ->orderBy('name')
+            ->get();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function facilitySummary(DutyPointFacility $facility): array
+    {
+        return [
+            'hotelId' => self::hotelId($facility->name),
+            'name' => $facility->name,
+            'address' => $facility->address,
+            'category' => null,
+            'manifestCount' => 0,
+            'activeManifests' => 0,
+            'needAction' => 0,
+            'lastManifestAt' => null,
+        ];
+    }
+
+    private function facilityForName(Officer $officer, string $name): ?DutyPointFacility
+    {
+        $hotelId = self::hotelId($name);
+
+        return $this->assignedFacilities($officer)->first(
+            static fn (DutyPointFacility $facility): bool => self::hotelId($facility->name) === $hotelId
+        );
     }
 
     private function needActionCount(Manifest $manifest): int
