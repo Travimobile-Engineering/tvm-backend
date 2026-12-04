@@ -66,7 +66,7 @@ Route::prefix('v1/manifest-checker/field')->middleware([NpisRequestId::class, 't
 
         Route::controller(ReportController::class)->group(function (): void {
             Route::get('reports', 'index')->middleware('emf.can:incidents:read');
-            Route::get('reports/meta', 'meta')->middleware('emf.can:incidents:read');
+            Route::get('reports/meta', 'meta')->middleware('emf.can:manifests:read');
             Route::post('reports', 'store')->middleware('emf.can:incidents:manage');
             Route::post('reports/sync', 'sync')->middleware('emf.can:incidents:manage');
             Route::get('reports/{report}', 'show')->middleware('emf.can:incidents:read');

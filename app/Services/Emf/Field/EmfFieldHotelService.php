@@ -226,6 +226,11 @@ class EmfFieldHotelService
         $manifest->loadMissing(['passengers']);
         $needAction = $this->needActionCount($manifest);
         $verified = $manifest->passengers->filter(fn (ManifestPassenger $passenger): bool => $passenger->verdict === 'clear' && $passenger->checked_at !== null)->count();
+        $status = match (true) {
+            $manifest->checked_at !== null => 'checked',
+            $needAction > 0 => 'needs_action',
+            default => 'pending',
+        };
 
         return [
             'manifestId' => $manifest->id,
@@ -239,7 +244,7 @@ class EmfFieldHotelService
             'verifiedCount' => $verified,
             'needActionCount' => $needAction,
             'checkedAt' => $manifest->checked_at?->toIso8601String(),
-            'status' => $manifest->checked_at !== null ? 'checked' : ($needAction > 0 ? 'needs_action' : 'pending'),
+            'status' => $status,
             'verdict' => $manifest->verdict,
         ];
     }
@@ -338,6 +343,12 @@ class EmfFieldHotelService
         $checkInTime = $guest['checkInTime'] ?? $this->timePart($checkInAt);
         $status = (string) ($guest['verificationState'] ?? 'unverified');
 
+        // The hotel service sends the stay date separately from the front-desk
+        // check-in time, so combine them into an ISO timestamp the app can read.
+        if ($checkInDate !== null && $checkInTime !== null && ($checkInAt === null || ! str_contains($checkInAt, 'T'))) {
+            $checkInAt = $checkInDate.'T'.(strlen($checkInTime) === 5 ? $checkInTime.':00' : $checkInTime);
+        }
+
         return [
             'passengerId' => 'pax_htl_'.($guest['id'] ?? ''),
             'guestId' => 'pax_htl_'.($guest['id'] ?? ''),
@@ -404,6 +415,7 @@ class EmfFieldHotelService
                 'matches' => [
                     'name' => true,
                     'sex' => true,
+                    'phone' => true,
                 ],
                 'age' => $guest['age'] ?? null,
                 'sex' => $sex,
