@@ -5,7 +5,9 @@ namespace Database\Seeders\Emf;
 use App\Models\Emf\AccessGrant;
 use App\Models\Emf\Device;
 use App\Models\Emf\DutyPoint;
+use App\Models\Emf\DutyPointFacility;
 use App\Models\Emf\DutyRoster;
+use App\Models\Emf\DutyRosterMember;
 use App\Models\Emf\GrantTemplate;
 use App\Models\Emf\Officer;
 use Illuminate\Database\Seeder;
@@ -29,12 +31,29 @@ class EmfAccessSeeder extends Seeder
             ['dp_hotel', 'Eko Hotel Hospitality Desk', 'hotel', 'LA', 'lga_la_2', 6.4281, 3.4219, 0, 0],
         ];
 
+        $details = [
+            'dp_lekki' => ['reference' => 'DP-LA-0012', 'division' => 'Boundary Division', 'location_detail' => 'Checkpoint', 'landmark' => 'Lekki Phase 1 gate, beside the police post'],
+            'dp_mile2' => ['reference' => 'DP-LA-0007', 'division' => 'Mile 1 Division', 'location_detail' => 'Motor park', 'landmark' => 'Mile 2 market, opposite the park gate'],
+            'dp_ojota' => ['reference' => 'DP-LA-0009', 'division' => 'Ogudu Division', 'location_detail' => 'Motor park', 'landmark' => 'Ojota interchange, beside the park entrance'],
+            'dp_airport' => ['reference' => 'DP-LA-0021', 'division' => 'Omagwa Division', 'location_detail' => 'Airport terminal', 'landmark' => 'Murtala Muhammed Airport T1 arrivals'],
+            'dp_apapa' => ['reference' => 'DP-LA-0030', 'division' => 'Apapa Division', 'location_detail' => 'Seaport', 'landmark' => 'Apapa jetty, beside the port gate'],
+            'dp_ibadan' => ['reference' => 'DP-OY-0003', 'division' => 'Ibadan Division', 'location_detail' => 'Rail station', 'landmark' => 'Ibadan rail terminus'],
+            'dp_abuja' => ['reference' => 'DP-FC-0002', 'division' => 'Airport Division', 'location_detail' => 'Airport terminal', 'landmark' => 'Nnamdi Azikiwe Airport, arrivals hall'],
+            'dp_kano' => ['reference' => 'DP-KN-0001', 'division' => 'Kano Division', 'location_detail' => 'Motor park', 'landmark' => 'Kano Line Motor Park'],
+            'dp_ph' => ['reference' => 'DP-RI-0001', 'division' => 'Port Harcourt Division', 'location_detail' => 'Seaport', 'landmark' => 'Port Harcourt jetty'],
+            'dp_hotel' => ['reference' => 'DP-LA-0048', 'division' => 'Old GRA Division', 'location_detail' => 'Hotel cluster', 'landmark' => 'Old GRA hospitality corridor, GRA Phase 2'],
+        ];
+
         foreach ($points as [$id, $name, $type, $state, $lga, $lat, $lng, $officers, $grants]) {
             DutyPoint::query()->updateOrCreate(['id' => $id], [
+                'reference' => $details[$id]['reference'] ?? null,
                 'name' => $name,
                 'type' => $type,
                 'state_code' => $state,
                 'lga_id' => $lga,
+                'division' => $details[$id]['division'] ?? null,
+                'location_detail' => $details[$id]['location_detail'] ?? null,
+                'landmark' => $details[$id]['landmark'] ?? null,
                 'address' => $name.', Nigeria',
                 'latitude' => $lat,
                 'longitude' => $lng,
@@ -43,6 +62,24 @@ class EmfAccessSeeder extends Seeder
                 'officers_count' => $officers,
                 'grants_count' => $grants,
                 'status' => 'active',
+            ]);
+        }
+
+        $hotelFacilities = [
+            ['fac_presidential', 'Presidential Hotel', 'Aba Road, GRA Phase 2, Port Harcourt', 4.81920, 7.01510, 'active'],
+            ['fac_bougainvillea', 'Hotel Bougainvillea', 'Woji Road, GRA Phase 2, Port Harcourt', 4.82050, 7.01830, 'active'],
+            ['fac_garden_court', 'Garden Court Hotel', 'Tombia Street, GRA Phase 2, Port Harcourt', 4.82310, 7.01240, 'inactive'],
+        ];
+
+        foreach ($hotelFacilities as [$id, $name, $address, $lat, $lng, $status]) {
+            DutyPointFacility::query()->updateOrCreate(['id' => $id], [
+                'duty_point_id' => 'dp_hotel',
+                'name' => $name,
+                'address' => $address,
+                'latitude' => $lat,
+                'longitude' => $lng,
+                'status' => $status,
+                'metadata' => ['verified' => $status === 'active'],
             ]);
         }
 
@@ -192,8 +229,27 @@ class EmfAccessSeeder extends Seeder
                         'officer_id' => $officerId,
                         'status' => $status,
                         'published' => $dayOffset < 1,
+                        'assignment_type' => 'individual',
+                        'shift_label' => $shift === 'morning' ? 'Day Watch' : 'Night Watch',
                         'created_by' => 'off_ada',
                     ]);
+
+                    $roster = DutyRoster::query()
+                        ->where('duty_point_id', $point)
+                        ->whereDate('roster_date', $date->toDateString())
+                        ->where('shift', $shift)
+                        ->first();
+
+                    if ($roster && $officerId) {
+                        DutyRosterMember::query()->updateOrCreate(
+                            ['duty_roster_id' => $roster->id, 'officer_id' => $officerId],
+                            [
+                                'id' => 'rmem_'.$roster->id,
+                                'member_role' => 'supervisor',
+                                'status' => 'assigned',
+                            ]
+                        );
+                    }
                 }
             }
         }

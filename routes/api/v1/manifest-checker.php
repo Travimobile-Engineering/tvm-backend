@@ -203,7 +203,15 @@ Route::prefix('v1/manifest-checker')->middleware([NpisRequestId::class, 'throttl
         Route::get('duty-points/{dutyPoint}', [DutyPointController::class, 'show'])->middleware('emf.can:duty:read');
         Route::get('duty-points/{dutyPoint}/summary', [DutyPointController::class, 'summary'])->middleware('emf.can:duty:read');
         Route::put('duty-points/{dutyPoint}', [DutyPointController::class, 'update'])->middleware('emf.can:duty:manage');
+        Route::post('duty-points/{dutyPoint}/deactivate', [DutyPointController::class, 'deactivate'])->middleware('emf.can:duty:manage');
+        Route::post('duty-points/{dutyPoint}/reactivate', [DutyPointController::class, 'reactivate'])->middleware('emf.can:duty:manage');
         Route::get('duty-roster', [DutyPointController::class, 'roster'])->middleware('emf.can:duty:read');
+        Route::get('duty-roster/assignments/{roster}', [DutyPointController::class, 'showAssignment'])->middleware('emf.can:duty:read');
+        Route::put('duty-roster/assignments/{roster}', [DutyPointController::class, 'updateAssignment'])->middleware('emf.can:duty:manage');
+        Route::delete('duty-roster/assignments/{roster}', [DutyPointController::class, 'removeAssignment'])->middleware('emf.can:duty:manage');
+        Route::post('duty-roster/assignments/{roster}/supervisor', [DutyPointController::class, 'setSupervisor'])->middleware('emf.can:duty:manage');
+        Route::post('duty-roster/assignments/{roster}/officers', [DutyPointController::class, 'setOfficers'])->middleware('emf.can:duty:manage');
+        Route::post('duty-roster/assignments/{roster}/regular-shift', [DutyPointController::class, 'setRegularShift'])->middleware('emf.can:duty:manage');
         Route::post('duty-roster/assign', [DutyPointController::class, 'assign'])->middleware('emf.can:duty:manage');
         Route::post('duty-roster/publish', [DutyPointController::class, 'publish'])->middleware('emf.can:duty:manage');
         Route::post('duty-roster/auto-fill', [DutyPointController::class, 'autoFill'])->middleware('emf.can:duty:manage');
