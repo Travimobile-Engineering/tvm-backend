@@ -77,6 +77,60 @@ class EmfApiTest extends EmfApiTestCase
             ->assertJsonPath('data.manifests.0.id', 'htl_77');
     }
 
+    public function test_hotel_manifest_detail_and_passengers_resolve_console_ids(): void
+    {
+        config()->set('services.hotel_management.url', 'http://hotel-management.test/api');
+
+        Http::fake([
+            'hotel-management.test/api/hotel/internal/manifests/154*' => Http::response([
+                'status' => true,
+                'data' => [
+                    'manifest' => [
+                        'id' => 154,
+                        'manifestNumber' => 'MNF-041226-001',
+                        'hotelName' => 'Unic Suites & Hotel',
+                        'hotelAddress' => 'Plot 10 Orji Layout Owerri',
+                        'totalGuests' => 2,
+                        'submittedAt' => '2026-12-04T00:20:00+01:00',
+                    ],
+                    'guests' => [
+                        ['id' => 1, 'fullName' => 'Ada Obi', 'room' => '101', 'verificationState' => 'verified', 'ninMasked' => '••••••••1111'],
+                        ['id' => 2, 'fullName' => 'Bala Musa', 'room' => '102', 'verificationState' => 'unverified'],
+                    ],
+                ],
+            ]),
+        ]);
+
+        $this->getJson('/api/v1/manifest-checker/manifests/htl_154')
+            ->assertOk()
+            ->assertJsonPath('data.manifestId', 'htl_154')
+            ->assertJsonPath('data.manifestNumber', 'MNF-041226-001')
+            ->assertJsonPath('data.mode', 'hospitality')
+            ->assertJsonPath('data.operator', 'Unic Suites & Hotel')
+            ->assertJsonPath('data.passengerCount', 2)
+            ->assertJsonPath('data.passengers.0.fullName', 'Ada Obi')
+            ->assertJsonPath('data.passengers.0.seat', '101')
+            ->assertJsonStructure(['data' => ['journey', 'passengers', 'checks', 'alerts']]);
+
+        $this->getJson('/api/v1/manifest-checker/manifests/htl_154/passengers')
+            ->assertOk()
+            ->assertJsonPath('data.data.0.passengerId', 'pax_htl_1')
+            ->assertJsonPath('data.pagination.totalItems', 2);
+    }
+
+    public function test_unknown_hotel_manifest_returns_not_found(): void
+    {
+        config()->set('services.hotel_management.url', 'http://hotel-management.test/api');
+
+        Http::fake([
+            'hotel-management.test/api/hotel/internal/manifests/999*' => Http::response(['message' => 'Not found'], 404),
+        ]);
+
+        $this->getJson('/api/v1/manifest-checker/manifests/htl_999')
+            ->assertNotFound()
+            ->assertJsonPath('data.code', 'NOT_FOUND');
+    }
+
     public function test_role_permissions_are_enforced(): void
     {
         $this->makeOfficer('off_analyst', 'NPF-2001', 'Test Analyst', 'analyst@test.local', 'analyst', null);
