@@ -43,6 +43,7 @@ return [
         'https://passenger.ntem.ng',
         'https://agent.ntem.ng',
         'https://transit.ntem.ng',
+        'https://superadmin.ntem.ng',
     ],
 
     'allowed_origins_patterns' => [],
