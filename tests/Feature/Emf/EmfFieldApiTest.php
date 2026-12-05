@@ -22,7 +22,7 @@ class EmfFieldApiTest extends EmfApiTestCase
             ->assertJsonPath('data.officer.serviceNumber', 'NPF-1001')
             ->assertJsonPath('data.duty.dutyPoint', 'Lekki Test Checkpoint')
             ->assertJsonCount(1, 'data.upcomingManifests')
-            ->assertJsonStructure(['data' => ['quickActions', 'alerts', 'recentlyChecked']]);
+            ->assertJsonStructure(['data' => ['quickActions', 'alerts', 'recentlyChecked', 'recentActivity']]);
 
         $this->getJson('/api/v1/manifest-checker/field/search?q=AKW 412 UY&type=transport')
             ->assertOk()
@@ -44,6 +44,17 @@ class EmfFieldApiTest extends EmfApiTestCase
             ->assertCreated()
             ->assertJsonPath('data.status', 'in_progress')
             ->assertJsonCount(2, 'data.seats');
+
+        $activity = $this->getJson('/api/v1/manifest-checker/field/home')
+            ->assertOk()
+            ->json('data.recentActivity');
+
+        $this->assertNotEmpty($activity);
+        $this->assertSame('assignment', $activity[0]['type']);
+        $this->assertSame('New assignment', $activity[0]['title']);
+        $this->assertStringContainsString('Verify passenger records', $activity[0]['subtitle']);
+        $this->assertArrayHasKey('time', $activity[0]);
+        $this->assertArrayHasKey('occurredAt', $activity[0]);
 
         $this->getJson('/api/v1/manifest-checker/field/manifests/recent')
             ->assertOk()
