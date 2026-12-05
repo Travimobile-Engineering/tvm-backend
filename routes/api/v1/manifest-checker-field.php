@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('v1/manifest-checker/field')->middleware([NpisRequestId::class, 'throttle:manifest-checker'])->group(function (): void {
     Route::controller(ReportController::class)->group(function (): void {
         Route::get('media/attachments/{attachment}', 'downloadAttachment')
-            ->middleware('signed')->name('emf.field.media.attachment');
+            ->name('emf.field.media.attachment');
     });
 
     Route::middleware('emf.auth')->group(function (): void {

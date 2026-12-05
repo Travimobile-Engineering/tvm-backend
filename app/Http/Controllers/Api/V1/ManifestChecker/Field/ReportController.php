@@ -132,11 +132,52 @@ class ReportController extends EmfApiController
             abort(404, 'Evidence file is not available.');
         }
 
+        $contentType = $this->evidenceContentType($attachment);
+
         return response($contents, 200, [
-            'Content-Type' => 'application/octet-stream',
-            'Content-Disposition' => 'attachment; filename="'.$attachment->id.'"',
+            'Content-Type' => $contentType,
+            'Content-Disposition' => str_starts_with($contentType, 'image/') || str_starts_with($contentType, 'audio/') || str_starts_with($contentType, 'video/')
+                ? 'inline'
+                : 'attachment; filename="'.$attachment->id.'"',
             'Cache-Control' => 'private, no-store',
         ]);
+    }
+
+    /**
+     * Evidence links are opened directly by the app, so label the file in a way
+     * browsers and image views can render instead of forcing a download.
+     */
+    private function evidenceContentType(IncidentAttachment $attachment): string
+    {
+        $path = (string) parse_url($attachment->file_url, PHP_URL_PATH);
+        $extension = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+
+        $types = [
+            'jpg' => 'image/jpeg',
+            'jpeg' => 'image/jpeg',
+            'png' => 'image/png',
+            'gif' => 'image/gif',
+            'webp' => 'image/webp',
+            'mp3' => 'audio/mpeg',
+            'wav' => 'audio/wav',
+            'm4a' => 'audio/mp4',
+            'ogg' => 'audio/ogg',
+            'mp4' => 'video/mp4',
+            'mov' => 'video/quicktime',
+            'webm' => 'video/webm',
+            'pdf' => 'application/pdf',
+        ];
+
+        if (isset($types[$extension])) {
+            return $types[$extension];
+        }
+
+        return match ($attachment->attachment_type) {
+            'photo' => 'image/jpeg',
+            'voice_note' => 'audio/mpeg',
+            'video' => 'video/mp4',
+            default => 'application/octet-stream',
+        };
     }
 
     private function guardReport(Incident $report, Officer $officer): void

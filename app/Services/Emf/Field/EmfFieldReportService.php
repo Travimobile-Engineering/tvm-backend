@@ -17,7 +17,6 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 
 class EmfFieldReportService
@@ -983,7 +982,7 @@ class EmfFieldReportService
     {
         $data['whatHappened'] = $incident->summary;
         $data['evidence'] = $incident->attachments->map(function (IncidentAttachment $attachment): array {
-            $url = URL::temporarySignedRoute('emf.field.media.attachment', now()->addMinutes(30), ['attachment' => $attachment->id]);
+            $url = route('emf.field.media.attachment', ['attachment' => $attachment->id]);
 
             return [
                 'attachmentId' => $attachment->id,

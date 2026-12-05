@@ -380,14 +380,20 @@ class EmfFieldApiTest extends EmfApiTestCase
             ->assertOk()
             ->assertJsonPath('data.counts.open', 1);
 
-        $this->getJson('/api/v1/manifest-checker/field/reports/'.$reportId)
+        $detail = $this->getJson('/api/v1/manifest-checker/field/reports/'.$reportId)
             ->assertOk()
             ->assertJsonStructure(['data' => ['evidence', 'timeline', 'whatHappened']])
             ->assertJsonPath('data.incidentNumber', $report['incidentNumber'])
             ->assertJsonPath('data.evidenceCount', 1)
             ->assertJsonPath('data.evidence.0.type', 'photo')
             ->assertJsonPath('data.attachments.0.type', 'photo')
-            ->assertJsonStructure(['data' => ['evidence' => [['fileUrl', 'url', 'downloadUrl', 'signedDownloadUrl', 'name']]]]);
+            ->assertJsonStructure(['data' => ['evidence' => [['fileUrl', 'url', 'downloadUrl', 'signedDownloadUrl', 'name']]]])
+            ->json('data');
+
+        // Evidence links must stay open so the app can always render the file.
+        $this->assertStringContainsString('/api/v1/manifest-checker/field/media/attachments/', $detail['evidence'][0]['fileUrl']);
+        $this->assertStringNotContainsString('signature=', $detail['evidence'][0]['fileUrl']);
+        $this->assertStringNotContainsString('expires=', $detail['evidence'][0]['fileUrl']);
 
         $this->postJson('/api/v1/manifest-checker/field/reports/'.$reportId.'/notes', [
             'note' => 'Ops room has taken over the subject.',
