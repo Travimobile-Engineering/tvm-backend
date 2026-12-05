@@ -3,7 +3,9 @@
 namespace App\Services\Emf\Field;
 
 use App\Models\Emf\Alert;
+use App\Models\Emf\AlertAction;
 use App\Models\Emf\FieldCheck;
+use App\Models\Emf\Incident;
 use App\Models\Emf\Manifest;
 use App\Models\Emf\Notification;
 use App\Models\Emf\Officer;
@@ -72,6 +74,7 @@ class EmfFieldHomeService
                 ])->values()->all(),
             'myHotels' => array_slice($this->hotels->hotels($officer)['data'], 0, 5),
             'recentlyChecked' => $this->recentChecks($officer, 4),
+            'recentActivity' => $this->recentActivity($officer),
             'serverTime' => now()->toIso8601String(),
         ];
     }
@@ -216,6 +219,134 @@ class EmfFieldHomeService
             ->map(fn (FieldCheck $check): array => $this->presenter->check($check))
             ->values()
             ->all();
+    }
+
+    /**
+     * A merged, newest-first feed of the officer's recent field activity.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function recentActivity(Officer $officer, int $limit = 6): array
+    {
+        $activities = [];
+
+        $checks = FieldCheck::query()
+            ->where('officer_id', $officer->id)
+            ->with('manifest')
+            ->latest('started_at')
+            ->limit($limit)
+            ->get();
+
+        foreach ($checks as $check) {
+            [$operator, $number, $nouns] = $this->checkLabels($check);
+
+            $activities[] = $this->activity(
+                'assignment', 'New assignment', 'Verify '.$nouns.' records · '.$operator,
+                $check->started_at, 'done', 'check', $check->id,
+            );
+
+            if ($check->completed_at !== null) {
+                $activities[] = $this->activity(
+                    'verification', 'Verification submitted', $number === null ? $operator : $operator.' · '.$number,
+                    $check->completed_at, 'done', 'check', $check->id,
+                );
+            }
+        }
+
+        $alerts = $this->alertsQuery($officer)
+            ->with('actions')
+            ->latest('updated_at')
+            ->limit($limit)
+            ->get();
+
+        foreach ($alerts as $alert) {
+            $updatedByCommand = $alert->actions->contains(
+                static fn (AlertAction $action): bool => $action->actor_id !== null && $action->actor_id !== $officer->id
+            );
+
+            $activities[] = $this->activity(
+                'alert', $updatedByCommand ? 'Alert updated by Command' : 'Alert updated', $this->alertSubtitle($alert),
+                $alert->updated_at, 'warning', 'alert', $alert->id,
+            );
+        }
+
+        $reports = Incident::query()
+            ->where('reported_by', $officer->id)
+            ->latest('reported_at')
+            ->limit($limit)
+            ->get();
+
+        foreach ($reports as $report) {
+            $activities[] = $this->activity(
+                'report', 'Incident report submitted', $report->incident_number.' · sent to Ops room',
+                $report->reported_at, 'done', 'report', $report->id,
+            );
+        }
+
+        return collect($activities)
+            ->sortByDesc('_at')
+            ->take($limit)
+            ->map(function (array $activity): array {
+                unset($activity['_at']);
+
+                return $activity;
+            })
+            ->values()
+            ->all();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function activity(string $type, string $title, string $subtitle, Carbon $at, string $status, string $targetType, string $targetId): array
+    {
+        return [
+            'activityId' => 'act_'.$type.'_'.$targetId,
+            'type' => $type,
+            'icon' => $type,
+            'title' => $title,
+            'subtitle' => $subtitle,
+            'time' => $at->format('H:i'),
+            'occurredAt' => $at->toIso8601String(),
+            'status' => $status,
+            'targetType' => $targetType,
+            'targetId' => $targetId,
+            '_at' => $at,
+        ];
+    }
+
+    /**
+     * @return array{0: string, 1: string|null, 2: string}
+     */
+    private function checkLabels(FieldCheck $check): array
+    {
+        $snapshot = $check->metadata['manifest'] ?? null;
+        $snapshot = is_array($snapshot) ? $snapshot : [];
+        $manifest = $check->manifest instanceof Manifest ? $check->manifest : null;
+        $manifestOperator = $manifest === null ? null : $manifest->operator;
+        $manifestNumber = $manifest === null ? null : $manifest->manifest_number;
+        $manifestMode = $manifest === null ? null : $manifest->mode;
+
+        $operator = $snapshot['operator'] ?? $snapshot['hotelName'] ?? $manifestOperator ?? 'Manifest';
+        $number = $snapshot['manifestNumber'] ?? $manifestNumber;
+        $mode = $snapshot['mode'] ?? $manifestMode;
+        $nouns = $mode === 'hospitality' ? 'guest' : 'passenger';
+
+        return [(string) $operator, $number === null ? null : (string) $number, $nouns];
+    }
+
+    private function alertSubtitle(Alert $alert): string
+    {
+        $metadata = (array) ($alert->metadata ?? []);
+        $place = $metadata['room'] ?? $metadata['seat'] ?? null;
+        $label = $place === null
+            ? $alert->alert_number
+            : ($alert->mode === 'hospitality' ? 'Room ' : 'Seat ').(string) $place;
+        $reason = $metadata['flagReason'] ?? null;
+
+        return $reason === null
+            ? $label.' · '.$alert->status
+            : $label.' '.Str::lower(Str::headline((string) $reason)).' · '.$alert->status;
     }
 
     /**

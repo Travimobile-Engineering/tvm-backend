@@ -22,7 +22,7 @@ class EmfFieldApiTest extends EmfApiTestCase
             ->assertJsonPath('data.officer.serviceNumber', 'NPF-1001')
             ->assertJsonPath('data.duty.dutyPoint', 'Lekki Test Checkpoint')
             ->assertJsonCount(1, 'data.upcomingManifests')
-            ->assertJsonStructure(['data' => ['quickActions', 'alerts', 'recentlyChecked']]);
+            ->assertJsonStructure(['data' => ['quickActions', 'alerts', 'recentlyChecked', 'recentActivity']]);
 
         $this->getJson('/api/v1/manifest-checker/field/search?q=AKW 412 UY&type=transport')
             ->assertOk()
@@ -44,6 +44,17 @@ class EmfFieldApiTest extends EmfApiTestCase
             ->assertCreated()
             ->assertJsonPath('data.status', 'in_progress')
             ->assertJsonCount(2, 'data.seats');
+
+        $activity = $this->getJson('/api/v1/manifest-checker/field/home')
+            ->assertOk()
+            ->json('data.recentActivity');
+
+        $this->assertNotEmpty($activity);
+        $this->assertSame('assignment', $activity[0]['type']);
+        $this->assertSame('New assignment', $activity[0]['title']);
+        $this->assertStringContainsString('Verify passenger records', $activity[0]['subtitle']);
+        $this->assertArrayHasKey('time', $activity[0]);
+        $this->assertArrayHasKey('occurredAt', $activity[0]);
 
         $this->getJson('/api/v1/manifest-checker/field/manifests/recent')
             ->assertOk()
@@ -369,14 +380,20 @@ class EmfFieldApiTest extends EmfApiTestCase
             ->assertOk()
             ->assertJsonPath('data.counts.open', 1);
 
-        $this->getJson('/api/v1/manifest-checker/field/reports/'.$reportId)
+        $detail = $this->getJson('/api/v1/manifest-checker/field/reports/'.$reportId)
             ->assertOk()
             ->assertJsonStructure(['data' => ['evidence', 'timeline', 'whatHappened']])
             ->assertJsonPath('data.incidentNumber', $report['incidentNumber'])
             ->assertJsonPath('data.evidenceCount', 1)
             ->assertJsonPath('data.evidence.0.type', 'photo')
             ->assertJsonPath('data.attachments.0.type', 'photo')
-            ->assertJsonStructure(['data' => ['evidence' => [['fileUrl', 'url', 'downloadUrl', 'signedDownloadUrl', 'name']]]]);
+            ->assertJsonStructure(['data' => ['evidence' => [['fileUrl', 'url', 'downloadUrl', 'signedDownloadUrl', 'name']]]])
+            ->json('data');
+
+        // Evidence links must stay open so the app can always render the file.
+        $this->assertStringContainsString('/api/v1/manifest-checker/field/media/attachments/', $detail['evidence'][0]['fileUrl']);
+        $this->assertStringNotContainsString('signature=', $detail['evidence'][0]['fileUrl']);
+        $this->assertStringNotContainsString('expires=', $detail['evidence'][0]['fileUrl']);
 
         $this->postJson('/api/v1/manifest-checker/field/reports/'.$reportId.'/notes', [
             'note' => 'Ops room has taken over the subject.',
