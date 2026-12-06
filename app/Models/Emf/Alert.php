@@ -47,6 +47,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property-read DutyPoint|null $dutyPoint
  * @property-read WatchlistEntry|null $watchlistEntry
  * @property-read Collection<int, AlertAction> $actions
+ * @property-read Collection<int, AlertRead> $reads
  * @property-read Incident|null $incident
  * @property-read Officer|null $assignee
  * @property-read FieldCheckSeat|null $fieldCheckSeat
@@ -96,6 +97,14 @@ class Alert extends Model
     public function actions(): HasMany
     {
         return $this->hasMany(AlertAction::class, 'alert_id');
+    }
+
+    /**
+     * @return HasMany<AlertRead, $this>
+     */
+    public function reads(): HasMany
+    {
+        return $this->hasMany(AlertRead::class, 'alert_id');
     }
 
     /**

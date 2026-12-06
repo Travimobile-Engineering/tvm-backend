@@ -10,6 +10,7 @@ use App\Models\Emf\DutyRoster;
 use App\Models\Emf\DutyRosterMember;
 use App\Models\Emf\GrantTemplate;
 use App\Models\Emf\Officer;
+use App\Models\Emf\Poi;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Hash;
@@ -80,6 +81,41 @@ class EmfAccessSeeder extends Seeder
                 'longitude' => $lng,
                 'status' => $status,
                 'metadata' => ['verified' => $status === 'active'],
+            ]);
+        }
+
+        $pois = [
+            ['poi_hotel_eko', 'hotel', 'Eko Hotels & Suites', 'LA', 'lga_la_2', 6.4281, 3.4219, 'Victoria Island, Lagos'],
+            ['poi_hotel_radisson', 'hotel', 'Radisson Blu Ikeja', 'LA', 'lga_la_1', 6.6018, 3.3515, 'Ikeja, Lagos'],
+            ['poi_hotel_presidential', 'hotel', 'Presidential Hotel', 'LA', 'lga_la_2', 6.4698, 3.5852, 'Lekki, Lagos'],
+            ['poi_hotel_bougainvillea', 'hotel', 'Hotel Bougainvillea', 'LA', 'lga_la_2', 6.4478, 3.4723, 'Lekki, Lagos'],
+            ['poi_hotel_garden_court', 'hotel', 'Garden Court Hotel', 'LA', 'lga_la_1', 6.5774, 3.3212, 'Ikeja, Lagos'],
+            ['poi_hotel_continental', 'hotel', 'Lagos Continental Hotel', 'LA', 'lga_la_2', 6.4281, 3.4219, 'Victoria Island, Lagos'],
+            ['poi_hotel_oriental', 'hotel', 'The Oriental Hotel', 'LA', 'lga_la_2', 6.4302, 3.4211, 'Lekki, Lagos'],
+            ['poi_hotel_federal', 'hotel', 'Federal Palace Hotel', 'LA', 'lga_la_2', 6.4288, 3.4166, 'Victoria Island, Lagos'],
+            ['poi_hotel_sheraton', 'hotel', 'Sheraton Lagos Hotel', 'LA', 'lga_la_1', 6.6012, 3.3552, 'Ikeja, Lagos'],
+            ['poi_hotel_whitestone', 'hotel', 'Whitestone Hotel', 'LA', 'lga_la_2', 6.4451, 3.4707, 'Lekki, Lagos'],
+            ['poi_airport_mma', 'airport', 'Murtala Muhammed Airport', 'LA', 'lga_la_1', 6.5774, 3.3212, 'Ikeja, Lagos'],
+            ['poi_seaport_apapa', 'seaport', 'Apapa Port', 'LA', 'lga_la_3', 6.4478, 3.3594, 'Apapa, Lagos'],
+            ['poi_seaport_tarkwa', 'seaport', 'Tarkwa Bay Jetty', 'LA', 'lga_la_2', 6.4098, 3.4052, 'Tarkwa Bay, Lagos'],
+            ['poi_transport_abc', 'transport_company', 'ABC Transport', 'LA', 'lga_la_1', 6.5778, 3.3819, 'Ojota, Lagos'],
+            ['poi_transport_chisco', 'transport_company', 'Chisco Transport', 'LA', 'lga_la_1', 6.5778, 3.3819, 'Ojota, Lagos'],
+            ['poi_transport_gig', 'transport_company', 'God Is Good Motors', 'LA', 'lga_la_1', 6.5778, 3.3819, 'Ojota, Lagos'],
+            ['poi_transport_young', 'transport_company', 'Young Shall Grow Motors', 'LA', 'lga_la_3', 6.4655, 3.3342, 'Mile 2, Lagos'],
+        ];
+
+        foreach ($pois as [$id, $category, $name, $state, $lga, $lat, $lng, $address]) {
+            Poi::query()->updateOrCreate(['id' => $id], [
+                'category' => $category,
+                'name' => $name,
+                'state_code' => $state,
+                'lga_id' => $lga,
+                'latitude' => $lat,
+                'longitude' => $lng,
+                'address' => $address,
+                'source' => 'seed',
+                'source_ref' => $id,
+                'is_active' => true,
             ]);
         }
 

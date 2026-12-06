@@ -3,6 +3,7 @@
 namespace App\Services\Emf;
 
 use App\Exceptions\NpisApiException;
+use App\Models\Emf\Alert;
 use App\Models\Emf\DutyPoint;
 use App\Models\Emf\DutyPointFacility;
 use App\Models\Emf\DutyRoster;
@@ -149,6 +150,8 @@ class EmfDutyPointService
         $today = now()->toDateString();
         $todayRoster = $point->roster->filter(fn (DutyRoster $roster): bool => $roster->roster_date->format('Y-m-d') === $today);
         $onDuty = Officer::query()->where('duty_point_id', $point->id)->where('status', 'on_duty')->orderBy('full_name')->get();
+        $leadCandidate = data_get($todayRoster->first(), 'officer') ?? $onDuty->first();
+        $leadOfficer = $leadCandidate instanceof Officer ? $this->officerRow($leadCandidate) : null;
         $shiftEnd = Carbon::parse($today.' '.$point->shift_end);
         if ($shiftEnd->isPast()) {
             $shiftEnd->addDay();
@@ -179,7 +182,12 @@ class EmfDutyPointService
                 'isActive' => $point->status === 'active',
             ],
             'rosterToday' => $todayRoster->map(fn (DutyRoster $roster): array => $this->slot($roster))->values()->all(),
+            'leadOfficer' => $leadOfficer,
             'onDutyNow' => $onDuty->map(fn (Officer $officer): array => $this->officerRow($officer))->values()->all(),
+            'activeAlerts' => Alert::query()
+                ->where('duty_point_id', $point->id)
+                ->whereIn('status', (array) config('emf.console.alert_active_statuses', []))
+                ->count(),
             'counts' => [
                 'officers' => $point->officers_count,
                 'grants' => $point->grants_count,

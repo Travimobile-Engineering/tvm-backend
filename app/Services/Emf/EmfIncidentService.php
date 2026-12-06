@@ -18,7 +18,7 @@ class EmfIncidentService
 
     /**
      * @param  array<string, mixed>  $filters
-     * @return array{data: list<array<string, mixed>>, pagination: array<string, int>}
+     * @return array{data: list<array<string, mixed>>, pagination: array<string, int>, counts: array<string, int>}
      */
     public function paginate(array $filters, Officer $officer): array
     {
@@ -30,7 +30,9 @@ class EmfIncidentService
             ->when($filters['status'] ?? null, fn (Builder $q, string $s) => $q->where('status', $s))
             ->when($filters['search'] ?? null, function (Builder $q, string $s): void {
                 $like = '%'.$s.'%';
-                $q->where(fn (Builder $inner) => $inner->where('incident_number', 'like', $like)->orWhere('title', 'like', $like));
+                $q->where(fn (Builder $inner) => $inner->where('incident_number', 'like', $like)
+                    ->orWhere('title', 'like', $like)
+                    ->orWhere('location', 'like', $like));
             })
             ->when($filters['period'] ?? null, fn (Builder $q) => $q->where('reported_at', '>=', $this->periodStart($filters['period'])));
 
@@ -39,7 +41,11 @@ class EmfIncidentService
             ->offset(($page - 1) * $pageSize)->limit($pageSize)->get()
             ->map(fn (Incident $incident): array => $this->contract($incident))->all();
 
-        return ['data' => $items, 'pagination' => $this->pagination($page, $pageSize, $total)];
+        return [
+            'data' => $items,
+            'pagination' => $this->pagination($page, $pageSize, $total),
+            'counts' => $this->counts($filters, $officer),
+        ];
     }
 
     /**
@@ -185,6 +191,27 @@ class EmfIncidentService
     }
 
     /**
+     * @param  array<string, mixed>  $filters
+     * @return array<string, int>
+     */
+    private function counts(array $filters, Officer $officer): array
+    {
+        $base = Incident::query()
+            ->where('state_code', $filters['stateCode'] ?? $officer->state_code)
+            ->when($filters['period'] ?? null, fn (Builder $q) => $q->where('reported_at', '>=', $this->periodStart($filters['period'])));
+
+        return [
+            'total' => (clone $base)->count(),
+            'active' => (clone $base)->whereNotIn('status', ['resolved'])->count(),
+            'resolved' => (clone $base)->where('status', 'resolved')->count(),
+            'critical' => (clone $base)->where('severity', 'critical')->count(),
+            'high' => (clone $base)->where('severity', 'high')->count(),
+            'medium' => (clone $base)->where('severity', 'medium')->count(),
+            'low' => (clone $base)->where('severity', 'low')->count(),
+        ];
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function contract(Incident $incident, bool $detail = false): array
@@ -198,9 +225,12 @@ class EmfIncidentService
             'status' => $incident->status,
             'summary' => $incident->summary,
             'location' => $incident->location,
+            'latitude' => $incident->gps_latitude !== null ? (float) $incident->gps_latitude : null,
+            'longitude' => $incident->gps_longitude !== null ? (float) $incident->gps_longitude : null,
             'manifest' => $incident->manifest ? ['manifestId' => $incident->manifest->id, 'manifestNumber' => $incident->manifest->manifest_number] : null,
             'responder' => $incident->responder ? ['officerId' => $incident->responder->id, 'fullName' => $incident->responder->full_name] : null,
             'reportedAt' => $incident->reported_at->toIso8601String(),
+            'ageSeconds' => max(0, (int) $incident->reported_at->diffInSeconds(now())),
             'acknowledgedAt' => $incident->acknowledged_at?->toIso8601String(),
             'resolvedAt' => $incident->resolved_at?->toIso8601String(),
         ];
