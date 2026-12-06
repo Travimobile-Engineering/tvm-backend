@@ -5,6 +5,7 @@ namespace App\Services\Emf;
 use App\Exceptions\NpisApiException;
 use App\Models\Emf\Alert;
 use App\Models\Emf\AlertAction;
+use App\Models\Emf\AlertRead;
 use App\Models\Emf\Incident;
 use App\Models\Emf\IncidentEvent;
 use App\Models\Emf\Officer;
@@ -19,7 +20,7 @@ class EmfAlertService
 
     /**
      * @param  array<string, mixed>  $filters
-     * @return array{data: list<array<string, mixed>>, pagination: array<string, int|string|null>, counts: array<string, int>}
+     * @return array{data: list<array<string, mixed>>, pagination: array<string, int|string|null>, counts: array<string, int>, tabs: array{alerts: int, incidents: int}}
      */
     public function paginate(array $filters, Officer $officer): array
     {
@@ -28,6 +29,11 @@ class EmfAlertService
         $cursor = $this->decodeCursor($filters['cursor'] ?? null);
 
         $base = $this->query($filters, $officer);
+
+        if (! isset($filters['status'])) {
+            $base->whereIn('status', (array) config('emf.console.alert_active_statuses', []));
+        }
+
         $total = (clone $base)->count();
 
         $query = $base;
@@ -42,7 +48,13 @@ class EmfAlertService
             $page = 1;
         }
 
-        $items = $query->with(['manifest', 'watchlistEntry', 'assignee'])
+        $items = $query->with([
+            'manifest',
+            'watchlistEntry',
+            'assignee',
+            'dutyPoint',
+            'reads' => fn ($builder) => $builder->where('officer_id', $officer->id),
+        ])
             ->orderByDesc('detected_at')
             ->orderByDesc('id')
             ->when($cursor === null, fn (Builder $builder) => $builder->offset(($page - 1) * $pageSize))
@@ -60,22 +72,27 @@ class EmfAlertService
         }
 
         return [
-            'data' => $items->map(fn (Alert $alert): array => $this->contract($alert))->values()->all(),
+            'data' => $items->map(fn (Alert $alert): array => $this->contract($alert, false, $officer))->values()->all(),
             'pagination' => [
                 ...$this->pagination($page, $pageSize, $total),
                 'nextCursor' => $nextCursor,
             ],
-            'counts' => $this->severityCounts($filters, $officer),
+            'counts' => [
+                ...$this->severityCounts($filters, $officer),
+                'unread' => (clone $base)->whereDoesntHave('reads', fn (Builder $q) => $q->where('officer_id', $officer->id))->count(),
+            ],
+            'tabs' => $this->tabCounts($filters, $officer),
         ];
     }
 
     /**
      * @return array<string, mixed>
      */
-    public function show(Alert $alert): array
+    public function show(Alert $alert, ?Officer $officer = null): array
     {
-        $alert->load(['manifest.passengers', 'manifest.checks', 'watchlistEntry.documents', 'assignee', 'actions.actor', 'incident']);
-        $data = $this->contract($alert, true);
+        $alert->load(['manifest.passengers', 'manifest.checks', 'watchlistEntry.documents', 'assignee', 'actions.actor', 'incident', 'dutyPoint']);
+        $alert->loadMissing(['reads' => fn ($builder) => $builder->where('officer_id', $officer?->id)]);
+        $data = $this->contract($alert, true, $officer);
         $data['checks'] = $alert->manifest?->checks->map(fn ($check): array => [
             'checkId' => $check->id,
             'type' => $check->type,
@@ -235,6 +252,70 @@ class EmfAlertService
 
     /**
      * @param  array<string, mixed>  $filters
+     */
+    public function markAllRead(array $filters, Officer $officer): int
+    {
+        $query = $this->query($filters, $officer, false);
+
+        if (! isset($filters['status'])) {
+            $query->whereIn('status', (array) config('emf.console.alert_active_statuses', []));
+        }
+
+        $ids = (clone $query)->pluck('id')->all();
+        $now = now();
+        $count = 0;
+
+        foreach (array_chunk($ids, 200) as $chunk) {
+            foreach ($chunk as $id) {
+                AlertRead::query()->updateOrCreate(
+                    ['alert_id' => $id, 'officer_id' => $officer->id],
+                    ['read_at' => $now],
+                );
+                $count++;
+            }
+        }
+
+        return $count;
+    }
+
+    public function markRead(Alert $alert, Officer $officer): AlertRead
+    {
+        return AlertRead::query()->updateOrCreate(
+            ['alert_id' => $alert->id, 'officer_id' => $officer->id],
+            ['read_at' => now()],
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @return array{alerts: int, incidents: int}
+     */
+    private function tabCounts(array $filters, Officer $officer): array
+    {
+        $alertQuery = $this->query($filters, $officer, false);
+
+        if (! isset($filters['status'])) {
+            $alertQuery->whereIn('status', (array) config('emf.console.alert_active_statuses', []));
+        }
+
+        $from = match ($filters['period'] ?? '24h') {
+            '7d' => now()->subDays(7),
+            '30d' => now()->subDays(30),
+            default => now()->subDay(),
+        };
+
+        return [
+            'alerts' => (clone $alertQuery)->count(),
+            'incidents' => Incident::query()
+                ->where('state_code', $filters['stateCode'] ?? $officer->state_code)
+                ->where('reported_at', '>=', $from)
+                ->whereNotIn('status', ['resolved'])
+                ->count(),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
      * @return Builder<Alert>
      */
     private function query(array $filters, Officer $officer, bool $applySeverity = true): Builder
@@ -279,6 +360,11 @@ class EmfAlertService
     private function severityCounts(array $filters, Officer $officer): array
     {
         $base = $this->query($filters, $officer, false);
+
+        if (! isset($filters['status'])) {
+            $base->whereIn('status', (array) config('emf.console.alert_active_statuses', []));
+        }
+
         $counts = [];
 
         foreach (array_keys((array) config('emf.alert_severities', [])) as $severity) {
@@ -361,10 +447,13 @@ class EmfAlertService
     /**
      * @return array<string, mixed>
      */
-    private function contract(Alert $alert, bool $detail = false): array
+    private function contract(Alert $alert, bool $detail = false, ?Officer $officer = null): array
     {
         $slaRemaining = max(0, $alert->sla_seconds - (int) $alert->detected_at->diffInSeconds($alert->acknowledged_at ?? now()));
         $subject = $alert->watchlistEntry;
+        $latitude = $alert->latitude ?? data_get($alert, 'dutyPoint.latitude');
+        $longitude = $alert->longitude ?? data_get($alert, 'dutyPoint.longitude');
+        $read = $alert->relationLoaded('reads') && $alert->reads->isNotEmpty();
 
         $data = [
             'alertId' => $alert->id,
@@ -376,8 +465,19 @@ class EmfAlertService
             'confidence' => $alert->confidence,
             'mode' => $alert->mode,
             'route' => $alert->route,
+            'location' => data_get($alert, 'dutyPoint.name') ?? $alert->route,
+            'latitude' => $latitude !== null ? (float) $latitude : null,
+            'longitude' => $longitude !== null ? (float) $longitude : null,
+            'dutyPoint' => $alert->dutyPoint ? [
+                'dutyPointId' => $alert->dutyPoint->id,
+                'name' => $alert->dutyPoint->name,
+                'type' => $alert->dutyPoint->type,
+            ] : null,
             'status' => $alert->status,
+            'read' => $read,
+            'readAt' => $read ? $alert->reads->first()?->read_at?->toIso8601String() : null,
             'detectedAt' => $alert->detected_at->toIso8601String(),
+            'ageSeconds' => max(0, (int) $alert->detected_at->diffInSeconds(now())),
             'verifiedAt' => $alert->verified_at?->toIso8601String(),
             'acknowledgedAt' => $alert->acknowledged_at?->toIso8601String(),
             'slaSeconds' => $alert->sla_seconds,

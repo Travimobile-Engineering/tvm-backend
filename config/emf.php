@@ -123,6 +123,17 @@ return [
         'stream_poll_seconds' => (int) env('EMF_CONSOLE_STREAM_POLL_SECONDS', 3),
         'stream_reconnect_seconds' => 5,
         'alert_active_statuses' => ['open', 'acknowledged', 'assigned', 'escalated'],
+        'map_styles' => [
+            ['key' => 'light', 'label' => 'Light'],
+            ['key' => 'dark', 'label' => 'Dark'],
+            ['key' => 'satellite', 'label' => 'Satellite'],
+        ],
+        'base_layers' => [
+            ['key' => 'roads', 'label' => 'Roads', 'defaultEnabled' => true],
+            ['key' => 'waterways', 'label' => 'Waterways', 'defaultEnabled' => true],
+            ['key' => 'state_boundaries', 'label' => 'State boundaries', 'defaultEnabled' => true],
+            ['key' => 'place_labels', 'label' => 'Place labels', 'defaultEnabled' => true],
+        ],
     ],
 
     'alert_severities' => [
@@ -145,7 +156,7 @@ return [
         'airport' => 'air',
         'rail' => 'rail',
         'hotel' => 'hospitality',
-        'other' => null,
+        'other' => 'road',
     ],
 
     'poi_layers' => [

@@ -31,6 +31,17 @@ class AnalyticsController extends EmfApiController
         return $this->success($this->analytics->unit($dutyPoint, $filters), 'Unit drill-down.');
     }
 
+    public function manifests(Request $request): JsonResponse
+    {
+        $filters = $request->validate([
+            'period' => ['sometimes', 'in:24h,7d,30d,quarter'],
+            'stateCode' => ['sometimes', 'string', 'max:8'],
+            'mode' => ['sometimes', 'in:road,sea,air,rail,hospitality'],
+        ]);
+
+        return $this->success($this->analytics->manifestSubmissions($filters, $this->officer($request)), 'Manifest submission analytics.');
+    }
+
     public function coverage(Request $request): JsonResponse
     {
         $validated = $request->validate(['stateCode' => ['sometimes', 'string', 'max:8']]);

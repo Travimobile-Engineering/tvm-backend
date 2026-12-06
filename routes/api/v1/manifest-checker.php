@@ -80,7 +80,9 @@ Route::prefix('v1/manifest-checker')->middleware([NpisRequestId::class, 'throttl
         */
         Route::get('alerts', [AlertController::class, 'index'])->middleware('emf.can:alerts:read');
         Route::get('alerts/stream', AlertStreamController::class)->middleware('emf.can:alerts:read');
+        Route::post('alerts/read-all', [AlertController::class, 'markAllRead'])->middleware('emf.can:alerts:read');
         Route::get('alerts/{alert}', [AlertController::class, 'show'])->middleware('emf.can:alerts:read');
+        Route::post('alerts/{alert}/read', [AlertController::class, 'markRead'])->middleware('emf.can:alerts:read');
         Route::post('alerts/{alert}/acknowledge', [AlertController::class, 'acknowledge'])->middleware('emf.can:alerts:respond');
         Route::post('alerts/{alert}/dismiss', [AlertController::class, 'dismiss'])->middleware('emf.can:alerts:respond');
         Route::post('alerts/{alert}/escalate', [AlertController::class, 'escalate'])->middleware('emf.can:alerts:respond');
@@ -222,6 +224,7 @@ Route::prefix('v1/manifest-checker')->middleware([NpisRequestId::class, 'throttl
         |----------------------------------------------------------------------
         */
         Route::get('analytics', [AnalyticsController::class, 'overview'])->middleware('emf.can:analytics:read');
+        Route::get('analytics/manifests', [AnalyticsController::class, 'manifests'])->middleware('emf.can:analytics:read');
         Route::get('analytics/coverage', [AnalyticsController::class, 'coverage'])->middleware('emf.can:analytics:read');
         Route::get('analytics/units/{dutyPoint}', [AnalyticsController::class, 'unit'])->middleware('emf.can:analytics:read');
         Route::post('analytics/export', [AnalyticsController::class, 'export'])->middleware('emf.can:analytics:read');

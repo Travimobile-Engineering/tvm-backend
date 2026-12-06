@@ -36,14 +36,41 @@ class AlertController extends EmfApiController
             'data' => $result['data'],
             'pagination' => $result['pagination'],
             'counts' => $result['counts'],
+            'tabs' => $result['tabs'],
         ], 'Alert queue.');
     }
 
     public function show(Request $request, Alert $alert): JsonResponse
     {
-        $this->guardState($alert->state_code, $this->officer($request));
+        $officer = $this->officer($request);
+        $this->guardState($alert->state_code, $officer);
 
-        return $this->success($this->alerts->show($alert), 'Alert detail.');
+        return $this->success($this->alerts->show($alert, $officer), 'Alert detail.');
+    }
+
+    public function markAllRead(Request $request): JsonResponse
+    {
+        $filters = $request->validate([
+            'type' => ['sometimes', 'in:critical,flagged,mismatch,unverified'],
+            'severity' => ['sometimes', 'in:critical,high,normal,low'],
+            'status' => ['sometimes', 'in:open,acknowledged,assigned,escalated,dismissed,closed'],
+            'mode' => ['sometimes', 'in:road,sea,air,rail,hospitality'],
+            'period' => ['sometimes', 'in:24h,7d,30d'],
+        ]);
+
+        return $this->success(
+            ['marked' => $this->alerts->markAllRead($filters, $this->officer($request))],
+            'Alerts marked as read.'
+        );
+    }
+
+    public function markRead(Request $request, Alert $alert): JsonResponse
+    {
+        $officer = $this->officer($request);
+        $this->guardState($alert->state_code, $officer);
+        $this->alerts->markRead($alert, $officer);
+
+        return $this->success($this->alerts->show($alert->fresh(), $officer), 'Alert marked as read.');
     }
 
     public function acknowledge(Request $request, Alert $alert): JsonResponse
@@ -52,7 +79,7 @@ class AlertController extends EmfApiController
         $this->guardState($alert->state_code, $officer);
         $this->alerts->acknowledge($alert, $officer, $request);
 
-        return $this->success($this->alerts->show($alert->fresh()), 'Alert acknowledged.');
+        return $this->success($this->alerts->show($alert->fresh(), $officer), 'Alert acknowledged.');
     }
 
     public function dismiss(AlertDismissRequest $request, Alert $alert): JsonResponse
@@ -67,7 +94,7 @@ class AlertController extends EmfApiController
             $request,
         );
 
-        return $this->success($this->alerts->show($alert->fresh()), 'Alert dismissed as a false positive.');
+        return $this->success($this->alerts->show($alert->fresh(), $officer), 'Alert dismissed as a false positive.');
     }
 
     public function escalate(AlertEscalateRequest $request, Alert $alert): JsonResponse
@@ -76,7 +103,7 @@ class AlertController extends EmfApiController
         $this->guardState($alert->state_code, $officer);
         $this->alerts->escalate($alert, $officer, $request->validated(), $request);
 
-        return $this->success($this->alerts->show($alert->fresh()), 'Alert escalated to an incident.');
+        return $this->success($this->alerts->show($alert->fresh(), $officer), 'Alert escalated to an incident.');
     }
 
     public function assign(AlertAssignRequest $request, Alert $alert): JsonResponse
@@ -85,6 +112,6 @@ class AlertController extends EmfApiController
         $this->guardState($alert->state_code, $officer);
         $this->alerts->assign($alert, $officer, $request->validated(), $request);
 
-        return $this->success($this->alerts->show($alert->fresh()), 'Responder assigned.');
+        return $this->success($this->alerts->show($alert->fresh(), $officer), 'Responder assigned.');
     }
 }

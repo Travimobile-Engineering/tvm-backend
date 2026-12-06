@@ -33,6 +33,7 @@ class IncidentController extends EmfApiController
         return $this->success([
             'data' => $result['data'],
             'pagination' => $result['pagination'],
+            'counts' => $result['counts'],
         ], 'Incidents.');
     }
 

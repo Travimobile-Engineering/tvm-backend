@@ -69,6 +69,107 @@ class EmfAnalyticsService
      * @param  array<string, mixed>  $filters
      * @return array<string, mixed>
      */
+    public function manifestSubmissions(array $filters, Officer $officer): array
+    {
+        $period = (string) ($filters['period'] ?? '7d');
+        $days = match ($period) {
+            '30d' => 30,
+            'quarter' => 90,
+            '24h' => 1,
+            default => 7,
+        };
+        $to = now();
+        $from = $to->copy()->subDays($days - 1)->startOfDay();
+        $previousTo = $from->copy()->subSecond();
+        $previousFrom = $previousTo->copy()->subDays($days - 1)->startOfDay();
+        $state = (string) ($filters['stateCode'] ?? $officer->state_code);
+        $mode = $filters['mode'] ?? null;
+
+        $query = fn () => Manifest::query()
+            ->where('state_code', $state)
+            ->when($mode, fn (Builder $q, string $mode) => $q->where('mode', $mode));
+
+        $currentTotal = $query()->whereBetween('created_at', [$from, $to])->count();
+        $previousTotal = $query()->whereBetween('created_at', [$previousFrom, $previousTo])->count();
+
+        $modes = ['road', 'sea', 'air', 'rail', 'hospitality'];
+        $byMode = [];
+        foreach ($modes as $modeKey) {
+            $count = $query()->where('mode', $modeKey)->whereBetween('created_at', [$from, $to])->count();
+            $previous = $query()->where('mode', $modeKey)->whereBetween('created_at', [$previousFrom, $previousTo])->count();
+            $byMode[] = [
+                'mode' => $modeKey,
+                'label' => Str::headline($modeKey),
+                'count' => $count,
+                'percent' => $currentTotal > 0 ? round(($count / $currentTotal) * 100, 1) : 0,
+                'previousCount' => $previous,
+                'deltaPercent' => $this->deltaPercent($count, $previous),
+            ];
+        }
+
+        $trend = [];
+        for ($i = 0; $i < $days; $i++) {
+            $date = $from->copy()->addDays($i);
+            $previousDate = $date->copy()->subDays($days);
+            $trend[] = [
+                'date' => $date->toDateString(),
+                'label' => $date->format('D j M'),
+                'count' => $query()->whereDate('created_at', $date->toDateString())->count(),
+                'previousCount' => $query()->whereDate('created_at', $previousDate->toDateString())->count(),
+                'isWeekend' => $date->isWeekend(),
+            ];
+        }
+
+        $recent = $query()->with('dutyPoint')->latest('created_at')->limit(5)->get()->map(fn (Manifest $manifest): array => [
+            'manifestId' => $manifest->id,
+            'manifestNumber' => $manifest->manifest_number,
+            'mode' => $manifest->mode,
+            'operator' => $manifest->operator,
+            'vehicleRegistration' => $manifest->vehicle_registration,
+            'route' => $manifest->route_origin.' → '.$manifest->route_destination,
+            'submittedAt' => $manifest->created_at?->toIso8601String(),
+            'passengerCount' => $manifest->passenger_count,
+            'verdict' => $manifest->verdict,
+            'status' => $manifest->checked_at ? 'checked' : 'pending',
+        ])->values()->all();
+
+        return [
+            'period' => $period,
+            'range' => [
+                'from' => $from->toIso8601String(),
+                'to' => $to->toIso8601String(),
+                'days' => $days,
+                'label' => $days === 1 ? 'Last 24 hours' : 'Last '.$days.' days',
+            ],
+            'comparison' => [
+                'from' => $previousFrom->toIso8601String(),
+                'to' => $previousTo->toIso8601String(),
+                'label' => 'Previous '.$days.' days',
+            ],
+            'totals' => [
+                'manifests' => $currentTotal,
+                'previousManifests' => $previousTotal,
+                'deltaPercent' => $this->deltaPercent($currentTotal, $previousTotal),
+            ],
+            'byMode' => $byMode,
+            'trend' => $trend,
+            'recentSubmissions' => $recent,
+        ];
+    }
+
+    private function deltaPercent(int $current, int $previous): float
+    {
+        if ($previous === 0) {
+            return $current > 0 ? 100.0 : 0.0;
+        }
+
+        return round((($current - $previous) / $previous) * 100, 1);
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @return array<string, mixed>
+     */
     public function unit(DutyPoint $point, array $filters): array
     {
         $from = $this->periodStart((string) ($filters['period'] ?? '7d'));
