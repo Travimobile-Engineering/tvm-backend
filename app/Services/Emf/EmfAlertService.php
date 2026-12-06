@@ -255,7 +255,7 @@ class EmfAlertService
      */
     public function markAllRead(array $filters, Officer $officer): int
     {
-        $query = $this->query($filters, $officer, false);
+        $query = $this->query($filters, $officer);
 
         if (! isset($filters['status'])) {
             $query->whereIn('status', (array) config('emf.console.alert_active_statuses', []));
