@@ -17,14 +17,22 @@
 $isProduction = env('APP_ENV', 'production') === 'production';
 
 $productionOrigins = [
+    'http://localhost:5173',
+    'http://localhost:5174',
     'https://v6.travimobile.com',
     'https://v.travimobile.com',
     'https://v1.travimobile.com',
     'https://travimobile.com',
+    'https://ntem.com.ng',
+    'https://dev.travimobile.com',
+    'https://api.dev.travimobile.com',
+    'https://admin.dev.travimobile.com',
+    'https://staging.travimobile.com',
+    'https://api.staging.travimobile.com',
+    'https://admin.staging.travimobile.com',
     'https://www.travimobile.com',
     'https://route.manager.travimobile.com',
     'https://admin.travimobile.com',
-    'https://ntem.com.ng',
     'https://npis.ng',
     'https://www.npis.ng',
     'https://passenger.ntem.ng',
