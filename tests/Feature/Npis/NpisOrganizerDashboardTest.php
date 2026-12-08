@@ -23,6 +23,11 @@ class NpisOrganizerDashboardTest extends TestCase
     {
         parent::setUp();
 
+        // Registration closes 2026-12-07T23:59+01:00 in the seeded event; freeze
+        // the clock so the suite does not start failing as that date passes.
+        $this->travelTo('2026-12-07 09:00:00');
+        JWT::$timestamp = now()->timestamp;
+
         $this->seed(NpisDatabaseSeeder::class);
         Queue::fake();
         $this->cloud = new FakeNpisCloudStorage;
@@ -32,6 +37,14 @@ class NpisOrganizerDashboardTest extends TestCase
             'npis.oidc.issuer' => null,
             'npis.oidc.audience' => null,
         ]);
+    }
+
+    protected function tearDown(): void
+    {
+        JWT::$timestamp = null;
+        $this->travelBack();
+
+        parent::tearDown();
     }
 
     public function test_organizer_session_and_dashboard_are_scoped_to_the_role(): void
