@@ -35,8 +35,8 @@ return [
         'resend_cooldown_seconds' => 60,
         'max_resends' => 3,
         'max_attempts' => 5,
-        'challenges_per_destination_per_hour' => 5,
-        'challenges_per_ip_per_hour' => 20,
+        'challenges_per_destination_per_hour' => (int) env('NPIS_CHALLENGES_PER_DESTINATION_PER_HOUR', 10),
+        'challenges_per_ip_per_hour' => (int) env('NPIS_CHALLENGES_PER_IP_PER_HOUR', 300),
         'limits' => [
             'code_length' => ['min' => 4, 'max' => 8],
             'code_ttl_seconds' => ['min' => 300, 'max' => 900],
