@@ -2,12 +2,15 @@
 
 namespace App\Services\Emf;
 
+use App\Enum\MailingEnum;
 use App\Exceptions\NpisApiException;
+use App\Mail\EmfOfficerInvitationMail;
 use App\Models\Emf\EmfRole;
 use App\Models\Emf\Officer;
 use App\Models\Emf\OfficerSession;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 class EmfOfficerProvisioningService
@@ -75,7 +78,9 @@ class EmfOfficerProvisioningService
             'role' => $role,
         ], $request);
 
-        return $this->provisioningResponse($officer, $rawToken, $temporaryPassword);
+        $delivery = $rawToken !== null && $this->queueInvitation($officer, $rawToken) ? 'email' : 'manual';
+
+        return $this->provisioningResponse($officer, $rawToken, $temporaryPassword, $delivery);
     }
 
     /**
@@ -97,7 +102,10 @@ class EmfOfficerProvisioningService
 
         $this->audit->record($actor, 'officer.invite_resent', 'officer', $officer->id, 'Resent activation invite to '.$officer->service_number, 'done', [], $request);
 
-        return $this->provisioningResponse($officer->fresh(), $rawToken, null);
+        $fresh = $officer->fresh();
+        $delivery = $this->queueInvitation($fresh, $rawToken) ? 'email' : 'manual';
+
+        return $this->provisioningResponse($fresh, $rawToken, null, $delivery);
     }
 
     /**
@@ -169,16 +177,25 @@ class EmfOfficerProvisioningService
     /**
      * @return array<string, mixed>
      */
-    private function provisioningResponse(Officer $officer, ?string $rawToken, ?string $temporaryPassword): array
+    private function provisioningResponse(Officer $officer, ?string $rawToken, ?string $temporaryPassword, string $delivery = 'manual'): array
     {
-        return [
-            'officer' => $this->auth->officerContract($officer->fresh()),
-            'invitation' => $rawToken ? [
+        $invitation = null;
+
+        if ($rawToken !== null) {
+            $invitation = [
                 'activationToken' => $rawToken,
                 'expiresAt' => $officer->invitation_expires_at?->toIso8601String(),
-                'delivery' => 'manual',
-                'note' => 'Send this token to the officer through a secure channel.',
-            ] : null,
+                'delivery' => $delivery,
+                'sentTo' => $delivery === 'email' ? $officer->email : null,
+                'note' => $delivery === 'email'
+                    ? 'An activation email has been queued. Share the token manually if it does not arrive.'
+                    : 'Send this token to the officer through a secure channel.',
+            ];
+        }
+
+        return [
+            'officer' => $this->auth->officerContract($officer->fresh()),
+            'invitation' => $invitation,
             'temporaryPassword' => $temporaryPassword,
             'temporaryPasswordExpiresAt' => $officer->temporary_password_expires_at?->toIso8601String(),
             'mustChangePassword' => $officer->must_change_password,
@@ -204,5 +221,59 @@ class EmfOfficerProvisioningService
     private function temporaryPassword(): string
     {
         return 'Ntem-'.Str::upper(Str::random(4)).'-'.random_int(1000, 9999);
+    }
+
+    /**
+     * Queue the activation email. The raw token stays in the API response as a
+     * fallback so an admin can still share it manually.
+     */
+    private function queueInvitation(Officer $officer, string $rawToken): bool
+    {
+        $email = trim((string) $officer->email);
+
+        if ($email === '') {
+            return false;
+        }
+
+        try {
+            $mailing = mailSend(
+                MailingEnum::EMF_OFFICER_INVITATION,
+                $email,
+                'Activate your Manifest Checker account',
+                EmfOfficerInvitationMail::class,
+                [
+                    'name' => $officer->full_name,
+                    'serviceNumber' => $officer->service_number,
+                    'roleLabel' => $officer->roleLabel(),
+                    'activationUrl' => $this->activationUrl($officer, $rawToken),
+                    'expiresAt' => $officer->invitation_expires_at?->toDayDateTimeString() ?? '',
+                ],
+            );
+
+            return $mailing->exists;
+        } catch (\Throwable $exception) {
+            Log::warning('Unable to queue Manifest Checker invitation email.', [
+                'officerId' => $officer->id,
+                'error' => $exception->getMessage(),
+            ]);
+
+            return false;
+        }
+    }
+
+    private function activationUrl(Officer $officer, string $rawToken): string
+    {
+        $base = rtrim((string) config('emf.provisioning.activation_url', ''), '?&');
+
+        if ($base === '') {
+            $base = 'https://command.ntem.ng/activate';
+        }
+
+        $separator = str_contains($base, '?') ? '&' : '?';
+
+        return $base.$separator.http_build_query([
+            'serviceNumber' => $officer->service_number,
+            'token' => $rawToken,
+        ]);
     }
 }
