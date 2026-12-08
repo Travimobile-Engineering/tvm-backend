@@ -185,6 +185,9 @@ return [
     'provisioning' => [
         'invitation_ttl' => 172800,
         'temporary_password_ttl' => 86400,
+        // Field-app screen that consumes the activation token and lets the
+        // officer set a password. The token and service number are appended.
+        'activation_url' => env('EMF_ACTIVATION_URL', 'https://command.ntem.ng/activate'),
     ],
 
     'two_factor' => [

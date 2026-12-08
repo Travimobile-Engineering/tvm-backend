@@ -2,11 +2,13 @@
 
 namespace Tests\Feature\Emf;
 
+use App\Enum\MailingEnum;
 use App\Models\Emf\Alert;
 use App\Models\Emf\Device;
 use App\Models\Emf\Manifest;
 use App\Models\Emf\Notification;
 use App\Models\Emf\WatchlistEntry;
+use App\Models\Mailing;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
@@ -179,7 +181,13 @@ class EmfApiTest extends EmfApiTestCase
         ])->assertCreated()
             ->assertJsonPath('data.officer.status', 'pending_activation')
             ->assertJsonPath('data.mustChangePassword', false)
+            ->assertJsonPath('data.invitation.delivery', 'email')
             ->json('data');
+
+        $this->assertDatabaseHas('mailings', [
+            'type' => MailingEnum::EMF_OFFICER_INVITATION,
+            'email' => 'new.officer@test.local',
+        ]);
 
         $officerId = $created['officer']['officerId'];
         $activationToken = $created['invitation']['activationToken'];
@@ -261,9 +269,15 @@ class EmfApiTest extends EmfApiTestCase
         $resent = $this->postJson('/api/v1/manifest-checker/officers/'.$officerId.'/invite')
             ->assertOk()
             ->assertJsonPath('data.officer.status', 'pending_activation')
+            ->assertJsonPath('data.invitation.delivery', 'email')
             ->json('data');
 
         $this->assertNotSame($oldToken, $resent['invitation']['activationToken']);
+
+        $this->assertSame(2, Mailing::query()
+            ->where('type', MailingEnum::EMF_OFFICER_INVITATION)
+            ->where('email', 'invited.officer@test.local')
+            ->count());
 
         $this->postJson('/api/v1/manifest-checker/auth/activate', [
             'serviceNumber' => 'NPF-3002',
@@ -288,6 +302,10 @@ class EmfApiTest extends EmfApiTestCase
             ->json('data');
 
         $this->assertNotNull($temporary['temporaryPassword']);
+
+        $this->assertDatabaseMissing('mailings', [
+            'email' => 'temporary.officer@test.local',
+        ]);
 
         $this->postJson('/api/v1/manifest-checker/auth/login', [
             'serviceNumber' => 'NPF-3003',

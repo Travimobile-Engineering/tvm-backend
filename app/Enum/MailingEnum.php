@@ -21,6 +21,8 @@ enum MailingEnum: string
 
     const NPIS_ORGANIZER_CREDENTIALS = 'npis_organizer_credentials';
 
+    const EMF_OFFICER_INVITATION = 'emf_officer_invitation';
+
     // Status
     const PENDING = 'pending';
 
