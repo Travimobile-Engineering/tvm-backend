@@ -26,6 +26,11 @@ class NpisApiTest extends TestCase
     {
         parent::setUp();
 
+        // Registration closes 2026-12-07T23:59+01:00 in the seeded event; freeze
+        // the clock so the suite does not start failing as that date passes.
+        $this->travelTo('2026-12-07 09:00:00');
+        JWT::$timestamp = now()->timestamp;
+
         $this->seed(NpisDatabaseSeeder::class);
         Queue::fake();
         $this->cloud = new FakeNpisCloudStorage;
@@ -36,6 +41,14 @@ class NpisApiTest extends TestCase
             'npis.oidc.audience' => null,
             'npis.oidc.auto_provision' => true,
         ]);
+    }
+
+    protected function tearDown(): void
+    {
+        JWT::$timestamp = null;
+        $this->travelBack();
+
+        parent::tearDown();
     }
 
     public function test_public_event_reference_and_protocol_endpoints_match_the_contract(): void
