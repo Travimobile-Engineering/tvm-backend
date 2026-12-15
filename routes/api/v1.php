@@ -192,6 +192,8 @@ Route::prefix('v1')->middleware([NpisRequestId::class])->group(function (): void
             */
             Route::post('certificates', [AdminCertificateController::class, 'store'])
                 ->middleware([EnsurePermission::class.':certificates:manage', EnsureIdempotencyKey::class]);
+            Route::post('registrations/{registrationId}/certificate', [AdminCertificateController::class, 'issueForRegistration'])
+                ->middleware([EnsurePermission::class.':certificates:manage', EnsureIdempotencyKey::class]);
             Route::get('certificates', [AdminCertificateController::class, 'index'])
                 ->middleware(EnsurePermission::class.':certificates:manage');
             Route::post('certificates/{certificateId}/deliveries', [AdminCertificateController::class, 'retry'])
