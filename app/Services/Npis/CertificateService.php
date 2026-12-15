@@ -44,39 +44,12 @@ class CertificateService
                     continue;
                 }
 
-                if ($registration->certificate) {
-                    $results[] = [
-                        'registrationId' => $registrationId,
-                        'outcome' => 'already_issued',
-                        'certificate' => $this->contract($registration->certificate),
-                    ];
-
-                    continue;
-                }
-
-                if ($this->registrations->certificateEligibility($registration) !== 'eligible') {
-                    $results[] = ['registrationId' => $registrationId, 'outcome' => 'not_eligible', 'certificate' => null];
-
-                    continue;
-                }
-
-                $certificate = Certificate::create([
-                    'id' => 'cer_'.Str::lower((string) Str::ulid()),
-                    'registration_id' => $registration->id,
-                    'certificate_number' => $this->nextNumber(),
-                    'issued_at' => now(),
-                    'issued_by_admin_id' => $admin->id,
-                    'delivery_channel' => $registration->contact->channel,
-                    'delivery_status' => 'queued',
-                    'delivery_attempts' => 0,
-                ]);
-
-                GenerateCertificatePdfJob::dispatch($certificate->id)->afterCommit();
+                $result = $this->issueRegistration($admin, $registration);
 
                 $results[] = [
                     'registrationId' => $registrationId,
-                    'outcome' => 'issued',
-                    'certificate' => $this->contract($certificate),
+                    'outcome' => $result['outcome'],
+                    'certificate' => $result['certificate'] ? $this->contract($result['certificate']) : null,
                 ];
             }
 
@@ -101,6 +74,83 @@ class CertificateService
         });
 
         return ['results' => $results];
+    }
+
+    /**
+     * Issue one participant's certificate, returning the same result shape the
+     * batch endpoint uses. A participant who is not eligible yet is a conflict
+     * rather than a successful row with a null certificate.
+     *
+     * @return array<string, mixed>
+     */
+    public function issueForRegistration(AdminUser $admin, Registration $registration): array
+    {
+        $registration->load(['contact', 'profile', 'checkIns', 'certificate']);
+
+        return DB::transaction(function () use ($admin, $registration): array {
+            $result = $this->issueRegistration($admin, $registration);
+
+            if ($result['outcome'] === 'not_eligible') {
+                throw NpisApiException::make(
+                    409,
+                    'CERTIFICATE_NOT_ELIGIBLE',
+                    'This participant is not eligible for a certificate yet. Certificates are issued to approved delegates who meet the attendance requirement.'
+                );
+            }
+
+            $certificate = $result['certificate'];
+
+            if (! $certificate instanceof Certificate) {
+                throw new RuntimeException('Certificate issuance returned no certificate.');
+            }
+
+            if ($result['outcome'] === 'issued') {
+                $this->audit->record(
+                    $admin,
+                    'certificate.issued',
+                    'certificate',
+                    $certificate->id,
+                    'Issued certificate '.$certificate->certificate_number,
+                    ['registrationId' => $registration->id],
+                    request(),
+                );
+            }
+
+            return [
+                'registrationId' => $registration->id,
+                'outcome' => $result['outcome'],
+                'certificate' => $this->contract($certificate),
+            ];
+        });
+    }
+
+    /**
+     * @return array{outcome: string, certificate: Certificate|null}
+     */
+    private function issueRegistration(AdminUser $admin, Registration $registration): array
+    {
+        if ($registration->certificate) {
+            return ['outcome' => 'already_issued', 'certificate' => $registration->certificate];
+        }
+
+        if ($this->registrations->certificateEligibility($registration) !== 'eligible') {
+            return ['outcome' => 'not_eligible', 'certificate' => null];
+        }
+
+        $certificate = Certificate::create([
+            'id' => 'cer_'.Str::lower((string) Str::ulid()),
+            'registration_id' => $registration->id,
+            'certificate_number' => $this->nextNumber(),
+            'issued_at' => now(),
+            'issued_by_admin_id' => $admin->id,
+            'delivery_channel' => $registration->contact->channel,
+            'delivery_status' => 'queued',
+            'delivery_attempts' => 0,
+        ]);
+
+        GenerateCertificatePdfJob::dispatch($certificate->id)->afterCommit();
+
+        return ['outcome' => 'issued', 'certificate' => $certificate];
     }
 
     /**

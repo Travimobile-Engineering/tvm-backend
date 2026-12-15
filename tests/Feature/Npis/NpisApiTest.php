@@ -393,6 +393,57 @@ class NpisApiTest extends TestCase
         $this->assertDatabaseHas('npis_certificates', ['id' => $certificateId, 'delivery_status' => 'queued']);
     }
 
+    public function test_single_certificate_issue_endpoint_issues_and_reuses_the_certificate(): void
+    {
+        [$participantToken] = $this->verifyContact('+2348031234574');
+        $this->withToken($participantToken)->withHeader('Idempotency-Key', 'single-cert-reg')
+            ->postJson('/api/v1/registrations', $this->delegatePayload('Single Certificate Delegate'))->assertCreated();
+
+        $registration = Registration::query()->firstOrFail();
+        $adminToken = $this->adminToken('super_admin');
+        $this->withToken($adminToken)->postJson("/api/v1/admin/registrations/{$registration->id}/review", ['action' => 'approve'])->assertOk();
+
+        $this->withToken($adminToken)->withHeader('Idempotency-Key', 'single-cert-ineligible')
+            ->postJson("/api/v1/admin/registrations/{$registration->id}/certificate")
+            ->assertStatus(409)
+            ->assertJsonPath('data.code', 'CERTIFICATE_NOT_ELIGIBLE');
+
+        foreach (['2026-12-08', '2026-12-09'] as $index => $date) {
+            $this->withToken($adminToken)->withHeader('Idempotency-Key', 'single-cert-checkin-'.$index)
+                ->postJson('/api/v1/admin/check-ins', ['summitTagNumber' => $registration->summit_tag_number, 'eventDate' => $date])
+                ->assertCreated();
+        }
+
+        $issued = $this->withToken($adminToken)->withHeader('Idempotency-Key', 'single-cert-issue-1')
+            ->postJson("/api/v1/admin/registrations/{$registration->id}/certificate")
+            ->assertCreated()
+            ->assertJsonPath('data.registrationId', $registration->id)
+            ->assertJsonPath('data.outcome', 'issued');
+
+        $certificateId = $issued->json('data.certificate.certificateId');
+        $certificateNumber = $issued->json('data.certificate.certificateNumber');
+
+        $this->withToken($adminToken)->withHeader('Idempotency-Key', 'single-cert-issue-2')
+            ->postJson("/api/v1/admin/registrations/{$registration->id}/certificate")
+            ->assertOk()
+            ->assertJsonPath('data.outcome', 'already_issued')
+            ->assertJsonPath('data.certificate.certificateNumber', $certificateNumber);
+
+        $this->withToken($adminToken)->withHeader('Idempotency-Key', 'single-cert-issue-1')
+            ->postJson("/api/v1/admin/registrations/{$registration->id}/certificate")
+            ->assertCreated()
+            ->assertHeader('Idempotent-Replayed', 'true')
+            ->assertJsonPath('data.outcome', 'issued');
+
+        $this->withToken($adminToken)->withHeader('Idempotency-Key', 'single-cert-missing')
+            ->postJson('/api/v1/admin/registrations/reg_missing/certificate')
+            ->assertNotFound()
+            ->assertJsonPath('data.code', 'NOT_FOUND');
+
+        $this->assertDatabaseCount('npis_certificates', 1);
+        $this->assertDatabaseHas('npis_certificates', ['id' => $certificateId, 'delivery_status' => 'queued']);
+    }
+
     public function test_export_row_count_reconciles_and_csv_escapes_formula_injection(): void
     {
         [$participantToken] = $this->verifyContact('+2348031234573');
