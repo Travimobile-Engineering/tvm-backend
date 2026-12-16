@@ -7,12 +7,16 @@ use App\Exceptions\NpisApiException;
 use App\Models\Npis\Certificate;
 use App\Models\Npis\ExportJob;
 use App\Models\Npis\Registration;
+use App\Services\Npis\CertificateAccessService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 
 class MediaController extends NpisApiController
 {
-    public function __construct(private readonly NpisCloudStorage $cloud) {}
+    public function __construct(
+        private readonly NpisCloudStorage $cloud,
+        private readonly CertificateAccessService $access,
+    ) {}
 
     public function photo(Request $request, string $registration): Response
     {
@@ -54,6 +58,8 @@ class MediaController extends NpisApiController
         if ($body === null) {
             throw NpisApiException::make(404, 'NOT_FOUND', 'The certificate file is still being generated.');
         }
+
+        $this->access->record($certificate, 'downloaded', $request);
 
         return response($body, 200, [
             'Content-Type' => 'application/pdf',
