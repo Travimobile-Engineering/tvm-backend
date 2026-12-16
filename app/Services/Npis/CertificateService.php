@@ -9,6 +9,7 @@ use App\Models\Npis\AdminUser;
 use App\Models\Npis\Certificate;
 use App\Models\Npis\CertificateDelivery;
 use App\Models\Npis\Registration;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
@@ -22,6 +23,7 @@ class CertificateService
         private readonly CertificatePdfService $pdfs,
         private readonly NotificationService $notifications,
         private readonly AuditService $audit,
+        private readonly CertificateAccessService $access,
     ) {}
 
     /**
@@ -264,7 +266,7 @@ class CertificateService
     /**
      * @return array<string, mixed>
      */
-    public function participantCertificate(Registration $registration): array
+    public function participantCertificate(Registration $registration, ?Request $request = null): array
     {
         $certificate = Certificate::query()->where('registration_id', $registration->id)->first();
 
@@ -277,6 +279,10 @@ class CertificateService
         }
 
         $this->pdfs->ensureGenerated($certificate);
+
+        if ($request instanceof Request) {
+            $this->access->record($certificate, 'clicked', $request);
+        }
 
         return [
             'certificateNumber' => $certificate->certificate_number,

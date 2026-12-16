@@ -120,7 +120,7 @@ class RegistrationController extends NpisApiController
     public function certificate(Request $request): JsonResponse
     {
         return $this->success(
-            $this->certificates->participantCertificate($this->participantRegistration($request)),
+            $this->certificates->participantCertificate($this->participantRegistration($request), $request),
             'Certificate retrieved successfully'
         );
     }
