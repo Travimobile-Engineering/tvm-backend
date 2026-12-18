@@ -4,7 +4,7 @@ use Illuminate\Support\Facades\Schedule;
 
 Schedule::everyMinute()
     ->group(function () {
-        Schedule::command('email:process');
+        Schedule::command('email:process')->withoutOverlapping();
         Schedule::command('trip:extend-time');
     });
 
